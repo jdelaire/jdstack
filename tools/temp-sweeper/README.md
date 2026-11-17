@@ -17,4 +17,6 @@ Restore a snapshot into a new folder with `/usr/bin/python3 -I sweep.py --restor
 
 Before each delete it skips anything a running process names or has open, anything a SimLease job names, anything an `ios-weekly-iteration` checkpoint references, and anything containing tracked files, and it checks again right before deleting. If an inspection command fails, the run stops without deleting more. Build folders in repository `tmp/` directories are only logged.
 
+T3 delegate worktrees (`~/.t3/worktrees/*/t3-*`) are never deleted, because the sweeper cannot tell whether T3 has retired the thread that owns one. Each run logs `report t3worktree` for those on a branch whose HEAD is contained in a branch other than `t3/*`, with a clean `git status` and no change to HEAD, the index or top-level entries for 24 hours. Remove them with `git worktree remove`; the branch stays.
+
 Install or update with `./install.sh`. Preview with `/usr/bin/python3 -I sweep.py --dry-run`. The log is `~/Library/Logs/temp-sweeper.log`.

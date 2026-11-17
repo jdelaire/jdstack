@@ -23,6 +23,9 @@ LOG = HOME / "Library" / "Logs" / "temp-sweeper.log"
 LOCK = HOME / "Library" / "Caches" / "temp-sweeper.lock"
 STATE = HOME / "Library" / "Caches" / "temp-sweeper-state.json"
 SNAPSHOTS = HOME / "Library" / "Application Support" / "temp-sweeper" / "snapshots"
+T3_WORKTREES = HOME / ".t3" / "worktrees"
+T3_GIT_TIMEOUT = 60
+T3_BUDGET = 300
 
 SESSION_IDLE = 24 * 3600
 ORPHAN_IDLE = 72 * 3600
@@ -737,6 +740,87 @@ def static_check(kind, path, refs, repos):
     return None, size, newest, shape
 
 
+def t3_git(path, *args, ok=(0,)):
+    cmd = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+           "-C", str(path), *args]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=T3_GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Skip(f"git {args[0]} timed out")
+    if result.returncode not in ok:
+        raise Skip(f"git {args[0]} failed")
+    return result.returncode, result.stdout
+
+
+def t3_report(path):
+    gitdir = worktree_gitdir(path)
+    if path.is_symlink() or not gitdir:
+        return None
+    stamps = [path, gitdir / "HEAD", gitdir / "index", gitdir / "logs" / "HEAD"]
+    stamps += [Path(e.path) for e in (entries(path) or {}).values()]
+    newest = max((os.lstat(s).st_mtime for s in stamps if os.path.lexists(s)), default=0)
+    idle = time.time() - newest
+    if idle < SESSION_IDLE:
+        return None
+    code, branch = t3_git(path, "symbolic-ref", "-q", "HEAD", ok=(0, 1))
+    branch = branch.strip()
+    if code != 0 or not branch.startswith("refs/heads/"):
+        return None
+    status = t3_git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")[1]
+    if status.strip():
+        return None
+    oid = t3_git(path, "rev-parse", "HEAD")[1].strip()
+    remotes = sorted(t3_git(path, "remote")[1].split(), key=len, reverse=True)
+    refs = t3_git(path, "for-each-ref", "--contains", oid, "--format=%(refname)%00%(symref)",
+                  "refs/heads", "refs/remotes")[1]
+    targets = []
+    for line in refs.splitlines():
+        ref, _, symref = line.partition("\0")
+        if ref == branch or symref:
+            continue
+        if ref.startswith("refs/heads/"):
+            short = ref[len("refs/heads/"):]
+            name = short
+        else:
+            rest = ref[len("refs/remotes/"):]
+            remote = next((r for r in remotes if rest.startswith(r + "/")), None)
+            if not remote:
+                continue
+            short = rest[len(remote) + 1:]
+            name = rest
+        if not short.startswith("t3/"):
+            targets.append(name)
+    if not targets:
+        return None
+    try:
+        out = subprocess.run(["du", "-sk", str(path)], capture_output=True, text=True, timeout=T3_GIT_TIMEOUT)
+        size = f"{int(out.stdout.split()[0]) / 2**20:.2f}G"
+    except (subprocess.TimeoutExpired, ValueError, IndexError):
+        size = "size unknown"
+    return f"merged into {targets[0]}, clean, idle {idle / 86400:.1f}d {size}"
+
+
+def t3_reports():
+    deadline = time.time() + T3_BUDGET
+    try:
+        paths = sorted(T3_WORKTREES.glob("*/t3-*")) if T3_WORKTREES.is_dir() else []
+        for path in paths:
+            if time.time() > deadline:
+                log("report t3worktree budget exhausted")
+                return
+            try:
+                line = t3_report(path)
+            except (Skip, InspectionError, OSError, ValueError, IndexError) as error:
+                line = f"inspection failed: {error}"
+            if line:
+                log(f"report t3worktree {line} {path}")
+    except Exception as error:
+        try:
+            log(f"report t3worktree failed: {error}")
+        except Exception:
+            pass
+
+
 def load_state():
     try:
         data = json.loads(STATE.read_text())
@@ -810,6 +894,7 @@ def sweep(dry_run):
             log(f"deleted {label} {size / 2**30:.2f}G {path}{saved}")
         freed += size
         deleted += 1
+    t3_reports()
     if not dry_run:
         STATE.write_text(json.dumps(next_state))
     log(f"done: {deleted} paths, {'would free' if dry_run else 'freed'} {freed / 2**30:.2f}G")
