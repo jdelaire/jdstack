@@ -1,2 +1,4 @@
 .DS_Store
 __pycache__/
+
+/skills/ios-weekly-iteration/scripts/node_modules/
