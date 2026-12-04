@@ -1,8 +1,8 @@
-docs/flows/ios-weekly-iteration-dark.png e4183c4ddf5889bdd8c1194528f1a4bb44ae6352
-docs/flows/ios-weekly-iteration-light.png 3f3b4b31b0987a7858dd432e4b9e6d9c7cca0abf
-docs/flows/ios-weekly-iteration.html c755af0a7ff3e347afa66c8cb47647a117ef8281
+docs/flows/ios-weekly-iteration-dark.png 26a0420a4012041c305d1b3a7ac71d230b923414
+docs/flows/ios-weekly-iteration-light.png 0e69a4ff75bf3b94cfd0b7f54960af5b41f62f8f
+docs/flows/ios-weekly-iteration.html 232b8046cda6e6494c99de0fe9cb8194b5df3479
 scripts/lib/flow-stamp.sh c2bcd3e12dfb2ece09fe0303973f23cff3aea8aa
 scripts/render-flows.sh 513f8b706f9f1783098522d718a64a978fa382a9
-skills/ios-weekly-iteration/SKILL.md cb279c9bb7e95b7958bcc3fe7b1ce502d0bb6d30
+skills/ios-weekly-iteration/SKILL.md e76da1af9570c7af3106d3ef9b581d2f5bcbb188
 skills/ios-weekly-iteration/agents/openai.yaml db29a0580ba0e83b053336f2d1fea359bb24b370
 skills/ios-weekly-iteration/references/continuations.md bad869474f361368e757821ef8304dac644c3736

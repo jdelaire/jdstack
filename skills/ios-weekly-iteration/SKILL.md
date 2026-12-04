@@ -25,6 +25,12 @@ Explain the accepted progression once: backlog, development, testing, preparatio
 
 When a cycle starts, rename the originating thread to `<AppName> <Version>`, for example `Wat Kham 1.15.0`. Use the host's thread-rename tool (in T3 Code, `t3_thread_update` with `action: "rename"`). `<AppName>` is the app's home-screen name (`CFBundleDisplayName`, not the longer App Store name), and `<Version>` is the release version this cycle targets. Take it from the roadmap milestone this cycle targets, or from the project when no roadmap applies; otherwise rename once the accepted backlog fixes it. If the target version changes later, rename again and keep any status prefix. Later status prefixes go in front of this title. A host without thread renaming does not block the cycle.
 
+## Main thread as orchestrator
+
+The originating thread mainly orchestrates. It owns the checkpoint, the user gates, the backlog, phase transitions, scheduling and every message to the user. It hands the work itself to delegated agents: implementation, tests, simulator checks, research, reviews, metadata and release assets. Follow the user's and project's rules for which agent and model handles each kind of work, and their limits on how many builders run at once. Give each delegate a self-contained brief: the accepted item and its acceptance criteria, the files and decisions already known, the work root, the commit rules, and what to report back.
+
+The main thread still reads enough code to write those briefs and to judge results. It checks each delegate's report against the code, the tests and the evidence before it records a step as done, and it sends follow-up fixes back to a delegate rather than taking over. It does small glue work itself when delegating would cost more than doing it: checkpoint and record updates, a one-line fix found in review, renaming, scheduling, and commits of documentation it wrote. If no suitable delegate is available, the main thread does the work and records why.
+
 ## Working files
 
 Keep every temporary file the cycle creates under one work root, `<work_root>`: the absolute path that `git rev-parse --path-format=absolute --git-path ios-weekly-iteration/work/<cycle_id>` returns. Create `derived/`, `spm/`, `builds/`, `captures/` and `logs/` inside it. The state directory above it holds only checkpoints and receipts.
