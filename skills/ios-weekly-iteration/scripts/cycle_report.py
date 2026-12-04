@@ -108,12 +108,12 @@ def rollout_header(path, read_prompts=True, latest=None):
     prompts = []
     for row in json_lines(path):
         payload = row.get("payload") or {}
-        if row["type"] == "session_meta":
+        if row.get("type") == "session_meta":
             session_id = payload.get("id") or payload.get("session_id")
             started_at = timestamp(payload.get("timestamp") or row.get("timestamp"))
             if not read_prompts or (latest and started_at and started_at > latest):
                 break
-        if row["type"] != "response_item" or payload.get("type") != "message":
+        if row.get("type") != "response_item" or payload.get("type") != "message":
             continue
         if payload.get("role") == "assistant":
             break
@@ -336,16 +336,21 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
     repo = Path(repo)
     claude_root = Path(claude_root).expanduser()
     phase_history = state.get("phase_history") or []
-    raw_agents = state.get("agents") or []
     start = state.get("started_at") or (state.get("started_by") or {}).get("at")
     if not start and phase_history:
         start = phase_history[0].get("entered_at")
     cutoff = (state.get("report") or {}).get("cutoff_at") or state.get("ended_at") or now
     end = timestamp(cutoff)
+    raw_agents = [
+        agent for agent in state.get("agents") or []
+        if (timestamp(agent.get("started_at")) or end) <= end
+    ]
     begin = timestamp(start) or datetime.min.replace(tzinfo=timezone.utc)
     cycle_id = state.get("cycle_id")
     app = dict(state.get("app") or {})
-    app.setdefault("name", state.get("app_name") or repo.name)
+    rename = (state.get("started_by") or {}).get("thread_rename")
+    app_title = re.fullmatch(r"renamed to (.+) " + re.escape(app.get("version") or "") + r" at .+", str(rename))
+    app["name"] = app.get("name") or state.get("app_name") or (app_title[1] if app_title else repo.name)
     codex = codex_files(raw_agents, [Path(root).expanduser() for root in codex_roots], cycle_id, end)
     agents, events, costs, missing = [], [], [], []
     for index, agent in enumerate(raw_agents):
@@ -368,6 +373,8 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
             row.update(model=usage[-1].model, effort=usage[-1].effort)
         else:
             missing.append((agent_start, agent_end))
+        if timestamp(row["ended_at"]) and timestamp(row["ended_at"]) > end:
+            row["ended_at"] = None
         row.update(tokens=tokens, cost_usd=sum_cost(agent_costs) if None not in agent_costs else None)
         agents.append(row)
         events.extend(usage)
@@ -376,7 +383,13 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
     phases = []
     for phase in phase_history:
         entered = timestamp(phase.get("entered_at"))
+        if entered and (entered > end or entered == end and phase.get("phase") in ("complete", "cancelled")):
+            continue
         exited = timestamp(phase.get("exited_at")) or end
+        phase_exit = phase.get("exited_at")
+        if exited > end:
+            exited = end
+            phase_exit = cutoff
         phase_costs = [
             cost for event, cost in zip(events, costs)
             if entered is not None and entered <= event.at and (event.at < exited or event.at == exited == end)
@@ -386,14 +399,18 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
         ) or None in phase_costs
         phases.append({
             **phase,
+            "exited_at": phase_exit,
             "cost_usd": sum_cost(phase_costs) if phase_costs or incomplete else 0.0,
             "cost_partial": incomplete,
         })
 
+    ended_at = state.get("ended_at")
+    if timestamp(ended_at) and timestamp(ended_at) > end:
+        ended_at = cutoff
     return {
         "cycle": {
             "id": cycle_id, "phase": state.get("phase"), "started_at": start,
-            "ended_at": state.get("ended_at"), "cutoff_at": cutoff,
+            "ended_at": ended_at, "cutoff_at": cutoff,
         },
         "app": app,
         "phases": phases,

@@ -295,3 +295,22 @@ class CycleReportTests(unittest.TestCase):
         self.assertEqual(shipped["items"][0]["status"], "shipped")
         self.assertEqual(shipped["evidence"][0]["result"], "10 ms")
         self.assertEqual([row["subject"] for row in shipped["commits"]], ["Shipped feature"])
+
+    def test_retry_uses_frozen_phase_boundary(self):
+        self.state["report"] = {"status": "failed", "cutoff_at": SECOND}
+        self.state["ended_at"] = END
+        self.state["phase_history"][1]["entered_at"] = FIRST
+        self.state["phase_history"][0]["exited_at"] = FIRST
+        self.state["phase_history"][1]["exited_at"] = END
+        self.state["phase_history"].append({"phase": "complete", "entered_at": END, "exited_at": None})
+        self.add_claude(claude("at_cutoff", SECOND, 2), claude("after_cutoff", END, 10))
+        report = self.report()
+        self.assertEqual(report["cycle"]["ended_at"], SECOND)
+        self.assertEqual([phase["phase"] for phase in report["phases"]], ["backlog", "development"])
+        self.assertEqual(report["phases"][-1]["exited_at"], SECOND)
+        self.assertAlmostEqual(report["phases"][-1]["cost_usd"], report["totals"]["cost_usd"])
+
+    def test_existing_checkpoint_uses_app_name_from_thread_rename(self):
+        self.state["app"].pop("name")
+        self.state["started_by"]["thread_rename"] = f"renamed to AnimAtlas 1.10.0 at {START}"
+        self.assertEqual(self.report()["app"]["name"], "AnimAtlas")

@@ -16,15 +16,18 @@ Keep a JSON checkpoint with these fields. Null means not yet resolved; fill fiel
 | `cycle_id`, `project_root`, `thread_id` | Unique cycle ID, absolute repository root, originating host thread |
 | `started_by` | Explicit user request reference, timestamp, invocation evidence, and the `<AppName> <Version>` thread rename status |
 | `phase` | `backlog`, `development`, `testing`, `preparation`, `submission`, `monitoring`, `complete`, or `cancelled` |
+| `phase_history` | Ordered entries with `phase`, `entered_at`, and `exited_at` in UTC. The current phase's exit is null until transition. |
+| `agents` | Every main session, delegate and subagent. See [Agent identifiers](#agent-identifiers). |
 | `wait` | Kind, reason, next check in UTC, and pending question evidence; null while working |
-| `backlog` | Artifact path, revision identity, roadmap path, blob hash and milestone heading when a roadmap applies, gate waivers, and acceptance response reference |
+| `backlog` | Artifact path, revision identity, roadmap path, blob hash and milestone heading when a roadmap applies, gate waivers, and acceptance response reference. `backlog.items` contains each accepted item's `key`, `title`, `type`, final `status` and `evidence`. |
 | `source_commit` | Source revision used to produce the current candidate |
-| `app` | App ID, platform, version string, version ID, build ID/number, and submission ID |
-| `testing` | Thread rename status, simulator verification (device, candidate source, per-check results, screenshot paths, device-only checks), available-at UTC, readiness-at UTC, ready-question state/reference, tested build, user completion response, last TestFlight feedback check UTC, and feedback items with source (thread message or TestFlight submission ID), build, status, and fixing build |
-| `package` | Manifest path and SHA-256 identity |
+| `app` | App name (`name`), App ID, platform, version string, version ID, build ID/number, submission ID, and `version_bump_commit` |
+| `testing` | Thread rename status, simulator verification (device, candidate source, per-check results, screenshot paths, device-only checks), available-at UTC, readiness-at UTC, ready-question state/reference, tested build, `builds` with all verified TestFlight builds for this cycle, user completion response, last TestFlight feedback check UTC, and feedback items with source (thread message or TestFlight submission ID), build, status, and fixing build |
+| `package` | Manifest path (`manifest`) and SHA-256 identity. The manifest has `source_commit` and an `evidence` list with test and performance results. |
 | `submission_approval` | Exact package identity, user response reference, and time |
 | `review` | Thread rename status, last observed state, observed-at UTC, approval evidence, and exact-version public-release evidence |
 | `publishing` | Thread rename status, intended account and route, authentication status, public-release trigger, user choice for optional feature posts, and a post list. Each entry has a stable key, release/feature kind, selected/skipped state, video/caption paths and hashes, status, attempt identity, provider job/container IDs, and verified post ID/URL |
+| `report` | `status` is `pending`, `done`, `failed` or `skipped`. Set `pending` with fixed UTC `cutoff_at` before collection. Record `json_path`, `json_sha256`, `pdf_path` and `pdf_sha256` for available outputs, and the error or skip reason when applicable. Use `skipped` for an explicit user waiver. Renderer dependency skips record `failed` so the user can retry after setup. Pre-change completed cycles have no report field. |
 | `working_files` | Absolute work root, outside paths registered before use with their writer and `temp` or `keep` kind, superseded-build pruning status, terminal cleanup status, deleted paths with bytes freed, and skipped paths with reason |
 | `schedules` | Owned task IDs, purpose, creation request ID, bound thread, and returned next-run time |
 | `updated_at` | Last saved UTC timestamp |
@@ -39,9 +42,19 @@ Acquire ownership with atomic directory creation at the resolved lock path. Reco
 
 An old timestamp alone does not prove ownership ended. Inspect the host's run/thread state. Recover a lock only after proving its operation has stopped and reconciling any external action it might have performed. If ownership cannot be resolved, ask rather than stealing it.
 
+## Agent identifiers
+
+Each `agents` entry has `kind`, `model`, `effort`, `role`, `purpose`, `started_at` and `ended_at` (UTC). Leave the end null while the agent runs. Capture `child_thread_id` returned by delegation. Keep the transcript identifiers as separate fields:
+
+| Kind | Transcript fields |
+| --- | --- |
+| `claude-main` or `claude-delegate` | `session_id` of the main or independent Claude transcript |
+| `claude-subagent` | Parent `session_id` and subagent `agent_id` or transcript filename |
+| `codex` | `codex_session_id` when known. Otherwise include a distinctive `session_match` substring from the delegated prompt. Always include the standalone `Cycle: <cycle_id>` line. |
+
 ## Resume decision
 
-Read the checkpoint and originating user context before doing work. Verify the requested cycle, project, thread, explicit-start evidence, branch, candidate source/build, and outstanding user gate. Missing, mismatched, cancelled, or completed state is an exit, never a new start. A matching cancelled or completed cycle may only retry its recorded owned-schedule and working-file cleanup. Disable a stale continuation only after verifying its ownership.
+Read the checkpoint and originating user context before doing work. Verify the requested cycle, project, thread, explicit-start evidence, branch, candidate source/build, and outstanding user gate. Missing, mismatched, cancelled, or completed state is an exit, never a new start. A matching terminal cycle may retry its recorded owned-schedule and working-file cleanup. A matching completed cycle may also retry a report whose recorded status is `pending` or `failed`, using its original `cutoff_at`. Leave pre-change completed cycles without a `report` field alone. Disable a stale continuation only after verifying its ownership.
 
 If the agent's own main commits after the candidate only contain known release artifacts, record that relationship. If other source changed since the candidate, inspect it before using the candidate or its approvals. Do not assume latest build means intended build.
 
@@ -64,7 +77,8 @@ Choose the next action from the saved phase:
 | Exact version approved, not publicly released | Retain prepared assets; wait for public release under the configured manual or automatic policy |
 | Exact approved version publicly released | Verify release evidence and target-account authentication, then complete the Instagram step |
 | Some selected posts verified, others unfinished | Preserve verified post receipts; publish or reconcile only unfinished selected posts |
-| Every remaining selected post verified, with named user-directed removals recorded | Disable schedules and complete cycle |
+| Every remaining selected post verified, with named user-directed removals recorded | Collect and render the cycle report, then disable schedules and complete the cycle |
+| Cycle complete with report `pending` or `failed` | Retry report only at its saved `cutoff_at`. Resume no release or publishing actions. |
 | Cycle complete or cancelled, working-file cleanup unfinished | Retry cleanup only; take no release or publishing action |
 
 Save an impending question before asking with status `pending`; after the tool or message succeeds, save status `sent` and its evidence. Keep the readiness recovery wakeup enabled until delivery is established from a successful send result or originating-thread evidence. Following interruption, reconcile that thread before sending: an existing delivered question is recorded without sending another; an undelivered pending question is sent under the retained recovery wakeup. Disable the wakeup only after establishing delivery. User replies resume the same phase and consume only the gate they actually answer.
@@ -82,7 +96,7 @@ For review and automatic-release availability checks, use `{"type":"interval","e
 Give the task a title containing cycle ID and purpose, and use this continuation prompt with resolved values:
 
 ```text
-Continue $ios-weekly-iteration cycle <cycle_id>, previously started explicitly by the user, in project <absolute_project_root> and originating thread <thread_id>. Read checkpoint <absolute_state_path> and references/continuations.md. Resume only that matching active cycle; missing or terminal state must not start a cycle, and a matching terminal cycle may only retry its recorded schedule and working-file cleanup. Reconcile phase, user responses, candidate identity, outstanding external actions, and owned schedules before taking the next authorized action. This wakeup grants no backlog acceptance, testing completion, or submission approval.
+Continue $ios-weekly-iteration cycle <cycle_id>, previously started explicitly by the user, in project <absolute_project_root> and originating thread <thread_id>. Read checkpoint <absolute_state_path> and references/continuations.md. Resume only that matching active cycle; missing or terminal state must not start a cycle, and a matching terminal cycle may retry recorded schedule and working-file cleanup. A matching completed cycle may also retry its report only if report.status is pending or failed, with accounting frozen at report.cutoff_at. Reconcile phase, user responses, candidate identity, outstanding external actions, and owned schedules before taking the next authorized action. This wakeup grants no backlog acceptance, testing completion, or submission approval.
 ```
 
 Save and inspect returned `scheduledTaskId`, `boundThreadId`, `enabled`, and `nextRunAt`. Confirm the binding and next run, then report the next check to the user. Schedule registration is part of the user-started workflow, not automatic activation of an unstarted skill.
