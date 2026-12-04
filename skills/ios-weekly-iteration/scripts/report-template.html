@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light">
+<title>Cycle report</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #172d29;
+    --muted: #4b605a;
+    --rule: #d6e1db;
+    --wash: #eff5f0;
+    --green: #1b5343;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font: 10pt/1.42 Arial, sans-serif;
+    overflow-wrap: anywhere;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  header { border-top: 4pt solid var(--green); padding-top: 15pt; }
+  h1, h2 { margin: 0; font-family: Georgia, serif; font-weight: 400; line-height: 1.12; }
+  h1 { font-size: 34pt; letter-spacing: -1.15pt; }
+  h2 { margin-bottom: 8pt; font-size: 20pt; }
+  h3 { margin: 12pt 0 4pt; font-size: 10pt; }
+  h2, h3 { break-after: avoid; }
+  p { margin: 0 0 5pt; }
+  section { margin-top: 19pt; }
+  dl, dt, dd { margin: 0; }
+  dt, .label {
+    color: var(--green);
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: .8pt;
+    text-transform: uppercase;
+  }
+  .identity { margin-bottom: 4pt; }
+  .dates { margin-top: 6pt; color: var(--muted); }
+  .metrics {
+    display: grid;
+    grid-template-columns: 1.13fr 1fr .8fr .85fr;
+    margin-top: 14pt;
+    background: var(--wash);
+    border: 1px solid var(--rule);
+  }
+  .metrics div { padding: 8pt 9pt; border-right: 1px solid var(--rule); }
+  .metrics div:last-child { border-right: 0; }
+  .metrics dt { letter-spacing: .3pt; }
+  .metric { font-size: 14pt; font-weight: 700; line-height: 1.45; }
+  .badge { color: #654413; background: #f8ebce; padding: 1pt 3.5pt; border-radius: 3pt; font-size: 7pt; }
+  .detail { color: var(--muted); font-size: 8pt; }
+  .empty { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 9pt; }
+  th, td { padding: 4.5pt 5pt; text-align: left; vertical-align: top; }
+  th { color: var(--green); background: var(--wash); font-size: 8pt; }
+  td { border-bottom: 1px solid var(--rule); }
+  tr, .phase-row, .metrics { break-inside: avoid; }
+  thead { display: table-header-group; }
+  a { color: var(--green); }
+  .amount { text-align: right; font-variant-numeric: tabular-nums; }
+  .phase-row {
+    display: grid;
+    grid-template-columns: 102pt 1fr 55pt;
+    align-items: center;
+    column-gap: 8pt;
+    padding: 3pt 0;
+    font-size: 9pt;
+  }
+  .phase-row svg { display: block; width: 100%; height: 10pt; }
+  .phase-row .duration { color: var(--muted); text-align: right; }
+  .entries { padding-left: 13pt; margin: 0; font-size: 9pt; }
+  .entries li { margin-bottom: 3pt; break-inside: avoid; }
+  #agents { break-before: page; margin-top: 0; }
+  #price-note { margin-top: 5pt; }
+</style>
+<main>
+  <header>
+    <p class="label identity">Cycle report</p>
+    <h1 id="title"></h1>
+    <p id="dates" class="dates"></p>
+    <dl id="metrics" class="metrics"></dl>
+  </header>
+  <section id="shipped"><h2>What shipped</h2></section>
+  <section id="timeline"><h2>Phase timeline</h2></section>
+  <section id="agents"><h2>Agents</h2></section>
+  <section id="cost"><h2>Cost by phase</h2></section>
+  <section id="appendix"><h2>Appendix</h2></section>
+</main>
+<script>
+  const unknown = 'unknown'
+  const count = new Intl.NumberFormat('en-US')
+  const money = new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4,
+  })
+  const dateTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  })
+
+  function show(value) {
+    if (value == null || value === '') return unknown
+    if (Array.isArray(value)) return value.length ? value.map(show).join(', ') : 'none recorded'
+    if (typeof value === 'object') {
+      return Object.entries(value).map(([key, item]) => `${key.replaceAll('_', ' ')}: ${show(item)}`).join(' · ') || unknown
+    }
+    return String(value)
+  }
+
+  function element(tag, value, className) {
+    const node = document.createElement(tag)
+    if (value !== undefined) node.textContent = show(value)
+    if (className) node.className = className
+    return node
+  }
+
+  function section(id) {
+    return document.getElementById(id)
+  }
+
+  function time(value) {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? dateTime.format(parsed) : unknown
+  }
+
+  function tokens(usage) {
+    if (!usage) return null
+    return usage.input + usage.cache_write + usage.cache_read + usage.output
+  }
+
+  function estimate(value, partial) {
+    const node = element('span', value == null ? unknown : money.format(value))
+    if (partial) node.append(' ', element('span', 'partial', 'badge'))
+    return node
+  }
+
+  function metric(label, value, detail) {
+    const group = element('div')
+    const amount = element('dd', undefined, 'metric')
+    amount.append(value instanceof Node ? value : show(value))
+    group.append(element('dt', label), amount)
+    if (detail) group.append(element('dd', detail, 'detail'))
+    section('metrics').append(group)
+  }
+
+  function table(parent, columns, rows, empty = unknown) {
+    if (!rows?.length) {
+      parent.append(element('p', rows ? empty : unknown, 'empty'))
+      return
+    }
+    const result = element('table')
+    const head = result.createTHead().insertRow()
+    for (const [label, width, alignment] of columns) {
+      const cell = element('th', label, alignment)
+      if (width) cell.style.width = width
+      head.append(cell)
+    }
+    const body = result.createTBody()
+    for (const row of rows) {
+      const tr = body.insertRow()
+      for (const [index, value] of row.entries()) {
+        const cell = tr.insertCell()
+        if (columns[index][2]) cell.className = columns[index][2]
+        cell.append(value instanceof Node ? value : show(value))
+      }
+    }
+    parent.append(result)
+  }
+
+  function evidence(parent, title, data) {
+    parent.append(element('h3', title))
+    if (data == null || Array.isArray(data) && !data.length) {
+      parent.append(element('p', data == null ? unknown : 'None recorded', 'empty'))
+      return
+    }
+    const list = element('ul', undefined, 'entries')
+    for (const item of Array.isArray(data) ? data : [data]) list.append(element('li', item))
+    parent.append(list)
+  }
+
+  function duration(milliseconds) {
+    const minutes = Math.round(milliseconds / 60000)
+    if (minutes < 1) return '<1 min'
+    if (minutes < 60) return `${minutes} min`
+    const hours = Math.floor(minutes / 60)
+    return `${hours}h ${minutes % 60}m`
+  }
+
+  function timeline(parent, phases, start, end) {
+    if (!phases.length) parent.append(element('p', unknown, 'empty'))
+    const size = end - start
+    const ns = 'http://www.w3.org/2000/svg'
+    for (const phase of phases) {
+      const entered = Date.parse(phase.entered_at)
+      const exited = phase.exited_at ? Date.parse(phase.exited_at) : end.getTime()
+      const row = element('div', undefined, 'phase-row')
+      row.append(element('span', phase.phase))
+      if (size > 0 && Number.isFinite(entered) && Number.isFinite(exited)) {
+        const svg = document.createElementNS(ns, 'svg')
+        svg.setAttribute('viewBox', '0 0 300 10')
+        svg.setAttribute('preserveAspectRatio', 'none')
+        svg.setAttribute('aria-hidden', 'true')
+        const x = Math.max(0, 300 * (entered - start) / size)
+        const width = Math.min(300 - x, Math.max(1, 300 * (exited - entered) / size))
+        for (const [offset, length, fill] of [[0, 300, '#e6eee8'], [x, width, '#23745a']]) {
+          const rect = document.createElementNS(ns, 'rect')
+          rect.setAttribute('x', offset)
+          rect.setAttribute('width', length)
+          rect.setAttribute('height', 10)
+          rect.setAttribute('fill', fill)
+          svg.append(rect)
+        }
+        row.append(svg, element('span', duration(exited - entered), 'duration'))
+      } else {
+        row.append(element('span', unknown, 'empty'))
+      }
+      parent.append(row)
+    }
+  }
+
+  function daysElapsed(start, end) {
+    const days = (end - start) / 86400000
+    if (!Number.isFinite(days) || days < 0) return unknown
+    if (days > 0 && days < .01) return '<0.01 days'
+    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(days) + ' days'
+  }
+
+  function source(url) {
+    if (!url) return unknown
+    const parsed = new URL(url)
+    if (!['http:', 'https:'].includes(parsed.protocol)) return unknown
+    const link = element('a', parsed.hostname)
+    link.href = url
+    return link
+  }
+
+  window.renderReport = ({ cycle, app, phases, agents, totals, shipped, prices }) => {
+    const title = [app.name, app.version].filter(Boolean).join(' ') || unknown
+    section('title').textContent = title
+    document.title = `${title} cycle report`
+    const start = new Date(cycle.started_at ?? NaN)
+    const endValue = cycle.ended_at ?? cycle.cutoff_at
+    const end = new Date(endValue ?? NaN)
+    const days = daysElapsed(start, end)
+    section('dates').textContent = `${time(cycle.started_at)} to ${time(endValue)} UTC · ${days}${cycle.ended_at ? '' : ' · as of cutoff'}`
+    const totalTokens = tokens(totals.tokens)
+    const cacheShare = totalTokens ? `${(100 * totals.tokens.cache_read / totalTokens).toFixed(1)}% cache reads` : null
+    metric('Estimated API cost', estimate(totals.cost_usd, totals.cost_partial), 'USD')
+    metric('Logged tokens', totalTokens == null ? unknown : count.format(totalTokens), cacheShare)
+    const build = typeof app.build === 'object' ? app.build?.number ?? app.build?.build_number ?? app.build?.id : app.build
+    metric('Release build', build)
+    metric('TestFlight builds', Array.isArray(shipped.builds) ? count.format(shipped.builds.length) : unknown)
+
+    const shippedSection = section('shipped')
+    table(shippedSection, [['Item', '31%'], ['Type', '16%'], ['Status', '16%'], ['Evidence']],
+      shipped.items?.map(item => [item.title ?? item.key, item.type, item.status, item.evidence]), 'No backlog items')
+    evidence(shippedSection, 'Test and performance evidence', shipped.evidence)
+    evidence(shippedSection, 'TestFlight builds', shipped.builds)
+    evidence(shippedSection, 'TestFlight feedback and fixes', shipped.feedback)
+    evidence(shippedSection, 'App Store review', shipped.review)
+    evidence(shippedSection, 'Posts', shipped.posts)
+
+    timeline(section('timeline'), phases, start, end)
+    table(section('agents'), [
+      ['Model / effort', '25%'], ['Role / purpose', '43%'],
+      ['Tokens', '15%', 'amount'], ['Est. cost', '17%', 'amount'],
+    ], agents.map(agent => [
+      `${show(agent.model)} · ${show(agent.effort)}`,
+      [agent.role ?? agent.kind, agent.purpose].filter(Boolean).join(' · '),
+      agent.tokens ? count.format(tokens(agent.tokens)) : unknown,
+      estimate(agent.cost_usd),
+    ]))
+    table(section('cost'), [['Phase'], ['Estimated USD', '24%', 'amount']],
+      phases.map(phase => [phase.phase, estimate(phase.cost_usd, phase.cost_partial)]))
+
+    const appendix = section('appendix')
+    appendix.append(element('h3', 'Commits'))
+    table(appendix, [['Commit', '16%'], ['Time (UTC)', '27%'], ['Subject']],
+      shipped.commits?.map(commit => [commit.sha, time(commit.date), commit.subject]), 'No commits in range')
+    appendix.append(element('h3', 'Agent sessions'))
+    table(appendix, [['Session / purpose', '46%'], ['Start (UTC)', '27%'], ['End (UTC)', '27%']],
+      agents.map(agent => [
+        [agent.kind, agent.purpose].filter(Boolean).join(' · '),
+        time(agent.started_at), time(agent.ended_at),
+      ]))
+    appendix.append(element('h3', `Published API prices · USD per million tokens · ${show(prices.as_of)}`))
+    const rates = Object.entries(prices.models ?? {})
+    table(appendix, [
+      ['Model', '25%'], ['Input', '10%', 'amount'], ['Write', '10%', 'amount'],
+      ['Ext. write', '12%', 'amount'], ['Read', '10%', 'amount'],
+      ['Output', '10%', 'amount'], ['Source'],
+    ], rates.map(([model, rate]) => [
+      model, rate.input, rate.cache_write, rate.cache_write_extended, rate.cache_read, rate.output, source(rate.source),
+    ]))
+    if (rates.length) {
+      const note = element('p', 'Estimates use standard short-context rates. Claude reads use 0.1× base input. Write rates are 5 min and 1 h for Claude, 30 min and 12 h for OpenAI. Codex reports one write bucket, estimated at 30 min.', 'detail')
+      note.id = 'price-note'
+      appendix.append(note)
+    }
+  }
+</script>
+</html>
