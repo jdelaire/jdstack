@@ -3,8 +3,9 @@ import json
 import math
 import re
 import subprocess
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -26,6 +27,32 @@ class Rollout:
     session_id: str
     started_at: datetime | None
     prompts: tuple
+
+
+@dataclass(frozen=True)
+class PricedUsage:
+    event: Usage
+    provider: str
+    cost: float | None
+
+    @property
+    def at(self):
+        return self.event.at
+
+    @property
+    def tokens(self):
+        return self.event.tokens
+
+
+@dataclass(frozen=True)
+class AgentRecord:
+    row: dict
+    usage: list[PricedUsage]
+    provider: str
+    session_id: str | None
+    start: datetime
+    end: datetime
+    gap: str | None
 
 
 def timestamp(value):
@@ -145,7 +172,7 @@ def choose_rollout(agent, rollouts, cycle_pattern):
 
 
 def codex_files(agents, roots, cycle_id, end):
-    indices = [index for index, agent in enumerate(agents) if agent.get("kind") == "codex"]
+    indices = [index for index, agent in enumerate(agents) if agent.get("kind") in ("codex", "codex-main")]
     if not indices:
         return {}
     paths = list(dict.fromkeys(path.resolve() for root in roots for path in sorted(root.rglob("*.jsonl"))))
@@ -291,6 +318,118 @@ def sum_cost(costs):
     return math.fsum(known) if known else None
 
 
+def token_count(tokens):
+    return sum(tokens[key] for key in ("input", "cache_write", "cache_read", "output")) if tokens is not None else None
+
+
+def usage_summary(events, missing, include_empty=False):
+    counts = sum_tokens(events)
+    total = token_count(counts)
+    empty_value = 0 if include_empty and not missing else None
+    costs = [item.cost for item in events]
+    return {
+        "tokens": total if counts is not None else empty_value,
+        "tokens_without_cache_reads": total - counts["cache_read"] if counts is not None else empty_value,
+        "output_tokens": counts["output"] if counts is not None else empty_value,
+        "tokens_partial": missing,
+        "cost_usd": sum_cost(costs) if costs else empty_value,
+        "cost_partial": missing or None in costs,
+    }
+
+
+def display_model(model):
+    claude = re.fullmatch(r"claude-(opus|fable|sonnet|haiku)-(\d+)-(\d+)(?:-\d{8})?", model or "")
+    if claude:
+        family, major, minor = claude.groups()
+        return f"{family.title()} {major}.{minor}"
+    codex = re.fullmatch(r"gpt-(\d+(?:\.\d+)?)-(sol|astra|terra|luna)", model or "")
+    if codex:
+        version, family = codex.groups()
+        return f"{family.title()} {version}"
+    return model
+
+
+def work_type(agent):
+    role = (agent["role"] or "").lower()
+    if (agent["kind"] or "").endswith("-main") or role in {"main", "main thread", "orchestrator", "orchestration"}:
+        return "orchestration"
+    if re.search(r"\b(qa|simulator)\b|computer[ -]use", role):
+        return "computer use/QA"
+    if re.search(r"\b(review|audit|reviewer)\b", role):
+        return "review"
+    if re.search(r"\b(research|survey|researcher)\b", role):
+        return "research"
+    if re.search(r"\b(release|testflight|publish|publishing|metadata)\b|app store", role):
+        return "release ops"
+    if re.search(r"\b(implementation|implementer|builder|development)\b", role):
+        return "implementation"
+    return "other"
+
+
+def usage_breakdown(records, events, begin, end, prices):
+    model_events = defaultdict(list)
+    model_work = defaultdict(list)
+    role_records = defaultdict(list)
+    day_events = defaultdict(list)
+    missing = [record for record in records if record.gap]
+    for record in records:
+        role_records[record.row["work_type"]].append(record)
+        record_models = dict.fromkeys(item.event.model for item in record.usage)
+        for model in record_models or (record.row["model"],):
+            model_work[record.provider, model].append(record)
+        for item in record.usage:
+            model_events[record.provider, item.event.model].append(item)
+            day_events[item.at.astimezone(timezone.utc).date()].append(item)
+
+    models = []
+    for (provider, model), contributors in model_work.items():
+        models.append({
+            "model": model, "display_name": display_model(model), "provider": provider,
+            "delegated_tasks": sum(record.row["work_type"] != "orchestration" for record in contributors),
+            "work": [{
+                "role": "orchestrator" if record.row["work_type"] == "orchestration" else record.row["role"],
+                "purpose": record.row["purpose"],
+            } for record in contributors],
+            **usage_summary(model_events[provider, model], any(record.gap for record in contributors)),
+        })
+    models.sort(key=lambda row: (row["tokens"] is None, -(row["tokens"] or 0), row["display_name"] or ""))
+
+    days = []
+    if begin is not None:
+        day = begin.astimezone(timezone.utc).date()
+        last = end.astimezone(timezone.utc).date()
+        missing_days = [(record.start.astimezone(timezone.utc).date(), record.end.astimezone(timezone.utc).date())
+                        for record in missing]
+        while day <= last:
+            incomplete = not records or any(first <= day <= final for first, final in missing_days)
+            day_summary = usage_summary(day_events[day], incomplete, include_empty=True)
+            days.append({"date": day.isoformat(), **day_summary})
+            day += timedelta(days=1)
+
+    roles = [{
+        "role": role, "records": len(group),
+        **usage_summary([item for record in group for item in record.usage], any(record.gap for record in group)),
+    } for role, group in role_records.items()]
+    roles.sort(key=lambda row: (row["tokens"] is None, -(row["tokens"] or 0), row["role"]))
+    largest = sorted((record.row for record in records if record.usage),
+                     key=lambda row: token_count(row["tokens"]), reverse=True)[:8]
+    return {
+        "by_model": models,
+        "by_day": days,
+        "by_work_type": roles,
+        "largest_records": [{
+            "purpose": row["purpose"], "role": row["work_type"],
+            "models": row["display_models"], "tokens": token_count(row["tokens"]),
+        } for row in largest],
+        "missing_usage": [{
+            "purpose": record.row["purpose"], "model": display_model(record.row["model"]),
+            "role": record.row["work_type"], "reason": record.gap,
+        } for record in missing],
+        "unknown_prices": sorted({item.event.model or "unknown" for item in events if item.event.model not in prices}),
+        "unpriced_usage": sorted({item.event.model for item in events if item.cost is None and item.event.model in prices}),
+    }
+
+
 def read_manifest(package, repo):
     manifest = package.get("manifest") or package.get("manifest_path") or package.get("path")
     if not manifest:
@@ -345,43 +484,60 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
         agent for agent in state.get("agents") or []
         if (timestamp(agent.get("started_at")) or end) <= end
     ]
-    begin = timestamp(start) or datetime.min.replace(tzinfo=timezone.utc)
+    cycle_start = timestamp(start)
+    begin = cycle_start or datetime.min.replace(tzinfo=timezone.utc)
     cycle_id = state.get("cycle_id")
     app = dict(state.get("app") or {})
     rename = (state.get("started_by") or {}).get("thread_rename")
     app_title = re.fullmatch(r"renamed to (.+) " + re.escape(app.get("version") or "") + r" at .+", str(rename))
     app["name"] = app.get("name") or state.get("app_name") or (app_title[1] if app_title else repo.name)
     codex = codex_files(raw_agents, [Path(root).expanduser() for root in codex_roots], cycle_id, end)
-    agents, events, costs, missing = [], [], [], []
+    records, events = [], []
     for index, agent in enumerate(raw_agents):
-        kind = agent.get("kind", "")
+        kind = agent.get("kind") or ""
         agent_start = max(begin, timestamp(agent.get("started_at")) or begin)
         agent_end = min(end, timestamp(agent.get("ended_at")) or end)
+        provider = "unknown"
+        path = None
+        session_id = None
         usage = []
-        if kind == "codex" and index in codex:
-            usage = codex_usage(codex[index], agent_start, agent_end, agent)
+        if kind in ("codex", "codex-main"):
+            provider = "Codex"
+            path = codex.get(index)
+            session_id = agent.get("codex_session_id")
+            if path:
+                session_id = session_id or rollout_header(path, read_prompts=False).session_id
+                usage = codex_usage(path, agent_start, agent_end, agent)
         elif kind.startswith("claude-"):
+            provider = "Claude"
             path = claude_file(claude_root, agent)
+            session_id = agent.get("session_id")
             if path:
                 usage = claude_usage(path, agent_start, agent_end, agent)
 
         usage.sort(key=lambda event: event.at)
-        agent_costs = [estimated_cost(event, models) for event in usage]
-        tokens = sum_tokens(usage)
+        priced = [PricedUsage(event, provider, estimated_cost(event, models)) for event in usage]
+        agent_costs = [item.cost for item in priced]
         row = {key: agent.get(key) for key in ("kind", "model", "effort", "role", "purpose", "started_at", "ended_at")}
+        gap = None
         if usage:
             row.update(model=usage[-1].model, effort=usage[-1].effort)
         else:
-            missing.append((agent_start, agent_end))
+            gap = "no usage events in the cycle window" if path and path.is_file() else "no matched local log"
         if timestamp(row["ended_at"]) and timestamp(row["ended_at"]) > end:
             row["ended_at"] = None
-        row.update(tokens=tokens, cost_usd=sum_cost(agent_costs) if None not in agent_costs else None)
-        agents.append(row)
-        events.extend(usage)
-        costs.extend(agent_costs)
+        row.update(
+            tokens=sum_tokens(usage), cost_usd=sum_cost(agent_costs) if None not in agent_costs else None,
+            work_type=work_type(row),
+            display_models=list(dict.fromkeys(display_model(event.model) for event in usage)),
+        )
+        records.append(AgentRecord(row, priced, provider, session_id, agent_start, agent_end, gap))
+        events.extend(priced)
 
     phases = []
-    for phase in phase_history:
+    assigned = set()
+    missing = [record for record in records if record.gap]
+    for phase in reversed(phase_history):
         entered = timestamp(phase.get("entered_at"))
         if entered and (entered > end or entered == end and phase.get("phase") in ("complete", "cancelled")):
             continue
@@ -390,19 +546,34 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
         if exited > end:
             exited = end
             phase_exit = cutoff
-        phase_costs = [
-            cost for event, cost in zip(events, costs)
-            if entered is not None and entered <= event.at and (event.at < exited or event.at == exited == end)
-        ]
-        incomplete = not raw_agents or entered is None or any(
-            agent_end >= entered and agent_start < exited for agent_start, agent_end in missing
-        ) or None in phase_costs
+        phase_events = []
+        by_provider = defaultdict(int)
+        if entered is not None:
+            for index, item in enumerate(events):
+                if index not in assigned and entered <= item.at and (item.at < exited or item.at == exited == end):
+                    phase_events.append(item)
+                    by_provider[item.provider] += token_count(item.tokens)
+                    assigned.add(index)
+        incomplete = not records or entered is None or any(
+            record.end >= entered and (record.start < exited or record.start == exited == end)
+            for record in missing
+        )
+        phase_usage = usage_summary(phase_events, incomplete, include_empty=True)
         phases.append({
             **phase,
             "exited_at": phase_exit,
-            "cost_usd": sum_cost(phase_costs) if phase_costs or incomplete else 0.0,
-            "cost_partial": incomplete,
+            "cost_usd": phase_usage["cost_usd"],
+            "cost_partial": phase_usage["cost_partial"],
+            "usage": {**phase_usage, "by_provider": dict(by_provider)},
         })
+    phases.reverse()
+
+    totals = usage_summary(events, not records or bool(missing))
+    session_ids = {(record.provider, record.session_id) for record in records if record.session_id}
+    breakdown = usage_breakdown(records, events, cycle_start, end, models)
+    breakdown["unassigned_phase_tokens"] = sum(
+        token_count(item.tokens) for index, item in enumerate(events) if index not in assigned
+    ) if events else None
 
     ended_at = state.get("ended_at")
     if timestamp(ended_at) and timestamp(ended_at) > end:
@@ -414,12 +585,15 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
         },
         "app": app,
         "phases": phases,
-        "agents": agents,
+        "agents": [record.row for record in records],
         "totals": {
+            **totals,
             "tokens": sum_tokens(events),
-            "cost_usd": sum_cost(costs),
-            "cost_partial": not raw_agents or bool(missing) or None in costs,
+            "delegated_tasks": sum(record.row["work_type"] != "orchestration" for record in records) if records else None,
+            "sessions": len(session_ids) if session_ids else None,
+            "sessions_partial": any(record.session_id is None for record in records),
         },
+        "usage_breakdown": breakdown,
         "shipped": shipped_data(state, app, repo),
         "prices": prices,
     }

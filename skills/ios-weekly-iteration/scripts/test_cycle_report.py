@@ -266,6 +266,117 @@ class CycleReportTests(unittest.TestCase):
             self.assertAlmostEqual(phase["cost_usd"], (per_message_input + output * 20) / 1_000_000)
         self.assertFalse(report["totals"]["cost_partial"])
 
+    def test_model_totals_follow_events_and_keep_unpriced_usage(self):
+        self.add_claude(
+            claude("one", FIRST, 4),
+            claude("two", SECOND, 10, model="claude-fable-5-2"),
+            role="main thread", purpose="cycle owner",
+        )
+        self.state["agents"].append({"kind": "codex", "role": "review", "purpose": "Review capture"})
+        self.write_codex(
+            self.codex_active / "rollout-review.jsonl", "review",
+            codex_usage(SECOND, "resp-1", 90, 40, 18),
+        )
+        breakdown = self.report()["usage_breakdown"]
+        rows = {row["model"]: row for row in breakdown["by_model"]}
+        self.assertEqual(
+            [(row["display_name"], row["provider"], row["tokens"]) for row in rows.values()],
+            [("Sol 6.2", "Codex", 108), ("Fable 5.2", "Claude", 53), ("Opus 5.5", "Claude", 47)],
+        )
+        self.assertAlmostEqual(rows["gpt-6.2-sol"]["cost_usd"], 0.000284)
+        self.assertIsNone(rows["claude-fable-5-2"]["cost_usd"])
+        self.assertEqual(breakdown["unknown_prices"], ["claude-fable-5-2"])
+        self.assertEqual(rows["claude-opus-5-5"]["work"], [
+            {"role": "orchestrator", "purpose": "cycle owner"},
+        ])
+        self.assertEqual(rows["gpt-6.2-sol"]["delegated_tasks"], 1)
+        self.assertEqual(rows["gpt-6.2-sol"]["work"], [{"role": "review", "purpose": "Review capture"}])
+
+    def test_phase_totals_stack_providers_at_the_boundary(self):
+        self.add_claude(claude("one", FIRST, 4), claude("two", SECOND, 10))
+        self.state["agents"].append({"kind": "codex"})
+        self.write_codex(
+            self.codex_active / "rollout-build.jsonl", "build",
+            codex_usage(SECOND, "resp-1", 90, 40, 18),
+        )
+        backlog, development = self.report()["phases"]
+        self.assertEqual(backlog["usage"]["by_provider"], {"Claude": 47})
+        self.assertEqual(development["usage"]["by_provider"], {"Claude": 53, "Codex": 108})
+        self.assertEqual(development["usage"]["tokens"], 161)
+
+    def test_daily_totals_use_utc_days_and_include_empty_calendar_days(self):
+        self.state["started_by"]["at"] = EARLY
+        end = "2026-12-07T00:00:01Z"
+        self.add_claude(
+            claude("early", "2026-12-05T06:59:59+07:00", 4),
+            claude("late", "2026-12-06T19:00:01-05:00", 10),
+        )
+        days = self.report(now=end)["usage_breakdown"]["by_day"]
+        self.assertEqual([(day["date"], day["tokens"]) for day in days], [
+            ("2026-12-04", 47), ("2026-12-05", 0),
+            ("2026-12-06", 0), ("2026-12-07", 53),
+        ])
+
+    def test_work_types_keep_missing_usage_unknown_and_count_distinct_sessions(self):
+        self.add_claude(claude("main", FIRST, 4), role="main thread", purpose="cycle owner")
+        for agent_id, role in (("qa", "Computer use / QA"), ("ship", "release ops"), ("review", "code review")):
+            self.state["agents"].append({
+                "kind": "claude-subagent", "session_id": "claude-parent", "agent_id": agent_id,
+                "role": role, "purpose": agent_id,
+            })
+        self.write_log(
+            self.claude_root / "claude-parent" / "subagents" / "agent-qa.jsonl",
+            claude("inspect", SECOND, 10, "qa"),
+        )
+        report = self.report()
+        breakdown = report["usage_breakdown"]
+        rows = {row["role"]: row for row in breakdown["by_work_type"]}
+        self.assertEqual(rows["orchestration"]["records"], 1)
+        self.assertEqual(rows["computer use/QA"]["tokens_without_cache_reads"], 30)
+        self.assertEqual(rows["release ops"]["records"], 1)
+        self.assertIsNone(rows["release ops"]["tokens"])
+        self.assertIsNone(rows["review"]["cost_usd"])
+        self.assertEqual([gap["purpose"] for gap in breakdown["missing_usage"]], ["ship", "review"])
+        self.assertEqual(report["totals"]["delegated_tasks"], 3)
+        self.assertEqual(report["totals"]["sessions"], 1)
+        self.assertFalse(report["totals"]["sessions_partial"])
+
+    def test_largest_records_sort_known_totals_and_keep_eight(self):
+        for number in range(10):
+            agent_id = str(number)
+            self.state["agents"].append({
+                "kind": "claude-subagent", "session_id": "parent", "agent_id": agent_id,
+                "role": "implementation", "purpose": f"Build {number}",
+            })
+            self.write_log(
+                self.claude_root / "parent" / "subagents" / f"agent-{agent_id}.jsonl",
+                claude("message", FIRST, number, agent_id),
+            )
+        self.state["agents"].append({"kind": "codex", "purpose": "Missing"})
+        largest = self.report()["usage_breakdown"]["largest_records"]
+        self.assertEqual([row["purpose"] for row in largest], [f"Build {number}" for number in range(9, 1, -1)])
+        self.assertEqual(largest[0]["tokens"], 52)
+        self.assertEqual(largest[0]["models"], ["Opus 5.5"])
+
+    def test_non_cache_totals_and_partial_daily_coverage(self):
+        self.add_claude(claude("one", FIRST, 4))
+        self.state["agents"].append({
+            "kind": "codex", "model": "gpt-6.2-sol", "role": "research", "purpose": "Missing log",
+            "started_at": "2026-12-06T00:00:00Z",
+        })
+        report = self.report(now="2026-12-06T00:01:00Z")
+        totals = report["totals"]
+        self.assertEqual(totals["tokens_without_cache_reads"], 24)
+        self.assertEqual(totals["output_tokens"], 4)
+        self.assertTrue(totals["tokens_partial"])
+        self.assertEqual(totals["sessions"], 1)
+        self.assertTrue(totals["sessions_partial"])
+        days = report["usage_breakdown"]["by_day"]
+        self.assertEqual([(row["tokens"], row["tokens_partial"]) for row in days], [(47, False), (None, True)])
+        unlogged = self.report(now=START)["totals"]
+        self.assertIsNone(unlogged["tokens_without_cache_reads"])
+        self.assertIsNone(unlogged["output_tokens"])
+
     def test_legacy_checkpoint_renders_unknown_sections(self):
         self.state.pop("phase_history")
         self.state.pop("agents")

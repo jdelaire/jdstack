@@ -11,6 +11,9 @@
     --rule: #d6e1db;
     --wash: #eff5f0;
     --green: #1b5343;
+    --claude: #2478d4;
+    --codex: #ed6b2c;
+    --unknown-provider: #6c7f79;
   }
   * { box-sizing: border-box; }
   body {
@@ -41,13 +44,12 @@
   .dates { margin-top: 6pt; color: var(--muted); }
   .metrics {
     display: grid;
-    grid-template-columns: 1.13fr 1fr .8fr .85fr;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6pt;
     margin-top: 14pt;
-    background: var(--wash);
-    border: 1px solid var(--rule);
   }
-  .metrics div { padding: 8pt 9pt; border-right: 1px solid var(--rule); }
-  .metrics div:last-child { border-right: 0; }
+  .metrics div { padding: 7pt 9pt; border: 1px solid var(--rule); border-radius: 6pt; }
+  .metrics .session-metric { grid-column: span 2; }
   .metrics dt { letter-spacing: .3pt; }
   .metric { font-size: 14pt; font-weight: 700; line-height: 1.45; }
   .badge { color: #654413; background: #f8ebce; padding: 1pt 3.5pt; border-radius: 3pt; font-size: 7pt; }
@@ -73,7 +75,40 @@
   .phase-row .duration { color: var(--muted); text-align: right; }
   .entries { padding-left: 13pt; margin: 0; font-size: 9pt; }
   .entries li { margin-bottom: 3pt; break-inside: avoid; }
-  #agents { break-before: page; margin-top: 0; }
+  .page-start { break-before: page; margin-top: 0; }
+  .card {
+    border: 1px solid var(--rule);
+    border-radius: 7pt;
+    padding: 9pt 11pt;
+    margin: 0 0 8pt;
+  }
+  .card h3 { margin-top: 0; }
+  .card p:last-child, .card .entries li:last-child { margin-bottom: 0; }
+  .legend { display: flex; gap: 10pt; flex-wrap: wrap; margin-bottom: 4pt; }
+  .legend-key { display: inline-flex; gap: 4pt; align-items: center; }
+  .swatch { width: 6pt; height: 6pt; border-radius: 1.5pt; background: var(--provider); }
+  .chart-row {
+    display: grid;
+    grid-template-columns: minmax(0, 112pt) minmax(0, 1fr) 85pt 81pt;
+    gap: 6pt;
+    align-items: center;
+    padding: 2pt 0;
+    font-size: 9pt;
+    break-inside: avoid;
+  }
+  .chart-head { font-size: 8pt; color: var(--muted); break-after: avoid; }
+  .chart-row .label-name { grid-column: 1; }
+  .chart-row .bar { grid-column: 2; width: 100%; height: 8pt; display: block; border-radius: 2pt; overflow: hidden; }
+  .chart-row .bar-tokens { grid-column: 3; }
+  .chart-row .bar-cost { grid-column: 4; }
+  .daily { break-inside: avoid; }
+  .daily svg { width: 100%; height: 58pt; display: block; }
+  .daily-scale { display: flex; justify-content: space-between; margin-bottom: 3pt; }
+  .daily-labels { display: flex; text-align: center; }
+  .daily-labels span { flex: 1; min-width: 0; }
+  .daily-range { display: flex; justify-content: space-between; }
+  .work-line strong { white-space: nowrap; }
+  .notes { color: var(--muted); }
   #price-note { margin-top: 5pt; }
 </style>
 <main>
@@ -85,13 +120,16 @@
   </header>
   <section id="shipped"><h2>What shipped</h2></section>
   <section id="timeline"><h2>Phase timeline</h2></section>
-  <section id="agents"><h2>Agents</h2></section>
-  <section id="cost"><h2>Cost by phase</h2></section>
-  <section id="appendix"><h2>Appendix</h2></section>
+  <section id="usage" class="page-start"><h2>Agent usage</h2></section>
+  <section id="work" class="page-start"><h2>Agent work</h2></section>
+  <section id="appendix" class="page-start"><h2>Appendix</h2></section>
 </main>
 <script>
   const unknown = 'unknown'
   const count = new Intl.NumberFormat('en-US')
+  const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+  const providerColors = { Claude: 'var(--claude)', Codex: 'var(--codex)', unknown: 'var(--unknown-provider)' }
+  const svgNamespace = 'http://www.w3.org/2000/svg'
   const money = new Intl.NumberFormat('en-US', {
     style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4,
   })
@@ -136,13 +174,108 @@
     return node
   }
 
-  function metric(label, value, detail) {
-    const group = element('div')
+  function quantity(value, partial) {
+    const node = element('span', value == null ? unknown : count.format(value))
+    if (value != null && partial) node.append(' ', element('span', 'partial', 'badge'))
+    return node
+  }
+
+  function metric(label, value, detail, className) {
+    const group = element('div', undefined, className)
     const amount = element('dd', undefined, 'metric')
     amount.append(value instanceof Node ? value : show(value))
     group.append(element('dt', label), amount)
     if (detail) group.append(element('dd', detail, 'detail'))
     section('metrics').append(group)
+  }
+
+  function card(parent, title, className = '') {
+    const block = element('div', undefined, `card ${className}`)
+    block.append(element('h3', title))
+    parent.append(block)
+    return block
+  }
+
+  function svgElement(tag, attributes) {
+    const node = document.createElementNS(svgNamespace, tag)
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value)
+    return node
+  }
+
+  function barChart(parent, rows, name, segments) {
+    if (!rows?.length) {
+      parent.append(element('p', unknown, 'empty'))
+      return
+    }
+    const maximum = Math.max(1, ...rows.map(row => row.tokens ?? 0))
+    const head = element('div', undefined, 'chart-row chart-head')
+    head.append(element('span', 'Tokens', 'bar-tokens amount'), element('span', 'Est. cost', 'bar-cost amount'))
+    parent.append(head)
+    for (const row of rows) {
+      const line = element('div', undefined, 'chart-row')
+      line.append(element('span', name(row), 'label-name'))
+      if (row.tokens != null) {
+        const svg = svgElement('svg', {
+          viewBox: '0 0 1000 10', preserveAspectRatio: 'none', class: 'bar', 'aria-hidden': 'true',
+        })
+        svg.append(svgElement('rect', { width: 1000, height: 10, fill: 'var(--wash)' }))
+        let offset = 0
+        for (const [provider, value] of segments(row)) {
+          const width = 1000 * value / maximum
+          svg.append(svgElement('rect', { x: offset, width, height: 10, fill: providerColors[provider] }))
+          offset += width
+        }
+        line.append(svg)
+      }
+      const value = element('span', undefined, 'bar-tokens amount')
+      value.append(quantity(row.tokens, row.tokens_partial))
+      const cost = element('span', undefined, 'bar-cost amount')
+      cost.append(estimate(row.cost_usd, row.cost_partial))
+      line.append(value, cost)
+      parent.append(line)
+    }
+  }
+
+  function dailyChart(parent, days) {
+    if (!days?.length) {
+      parent.append(element('p', unknown, 'empty'))
+      return
+    }
+    const maximum = Math.max(0, ...days.map(day => day.tokens ?? 0))
+    const hasTotals = days.some(day => day.tokens != null)
+    const incomplete = days.some(day => day.tokens_partial)
+    const scale = element('div', undefined, 'daily-scale detail')
+    scale.append(element('span', hasTotals ? `${count.format(maximum)} peak` : 'Daily totals unknown'))
+    if (incomplete) scale.append(element('span', '* Partial or unknown coverage'))
+    parent.append(scale)
+    const svg = svgElement('svg', { viewBox: '0 0 600 80', preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Daily logged tokens in UTC' })
+    const slot = 600 / days.length
+    const width = Math.min(slot * .8, 48)
+    svg.append(svgElement('rect', { x: 0, y: 78, width: 600, height: 1, fill: 'var(--rule)' }))
+    for (const [index, day] of days.entries()) {
+      const height = maximum ? 74 * (day.tokens ?? 0) / maximum : 0
+      const center = slot * (index + .5)
+      const group = svgElement('g', {})
+      const title = svgElement('title', {})
+      title.textContent = `${day.date} UTC · ${day.tokens == null ? unknown : count.format(day.tokens)}${day.tokens_partial ? ' · partial coverage' : ''}`
+      group.append(title)
+      if (height) group.append(svgElement('rect', { x: center - width / 2, y: 78 - height, width, height, rx: 2, fill: 'var(--green)' }))
+      if (day.tokens_partial) group.append(svgElement('circle', { cx: center, cy: 78, r: 2, fill: '#805622' }))
+      svg.append(group)
+    }
+    parent.append(svg)
+    if (days.length <= 7) {
+      const labels = element('div', undefined, 'daily-labels detail')
+      for (const day of days) {
+        const tokens = day.tokens == null ? unknown : compact.format(day.tokens)
+        labels.append(element('span', `${day.date.slice(5)} · ${tokens}${day.tokens_partial ? '*' : ''}`))
+      }
+      parent.append(labels)
+    } else {
+      const range = element('div', undefined, 'daily-range detail')
+      range.append(element('span', days[0].date), element('span', days.at(-1).date))
+      parent.append(range)
+    }
   }
 
   function table(parent, columns, rows, empty = unknown) {
@@ -236,7 +369,59 @@
     return link
   }
 
-  window.renderReport = ({ cycle, app, phases, agents, totals, shipped, prices }) => {
+  function modelWork(parent, models) {
+    if (!models?.length) {
+      parent.append(element('p', unknown, 'empty'))
+      return
+    }
+    const list = element('ul', undefined, 'entries')
+    for (const model of models) {
+      const line = element('li', undefined, 'work-line')
+      const roles = new Map()
+      for (const { role, purpose } of model.work) {
+        if (!roles.has(role)) roles.set(role, [])
+        roles.get(role).push(show(purpose))
+      }
+      const summary = [...roles].map(([role, purposes]) => `${show(role)} (${purposes.join(', ')})`).join(' · ')
+      const taskLabel = model.delegated_tasks === 1 ? 'delegated task' : 'delegated tasks'
+      line.append(
+        element('strong', `${show(model.display_name)} (${show(model.provider)})`),
+        ` · ${count.format(model.delegated_tasks)} ${taskLabel} · ${summary}`,
+      )
+      list.append(line)
+    }
+    parent.append(list)
+  }
+
+  function readingNotes(parent, breakdown, cacheShare, sessionCoveragePartial) {
+    const list = element('ul', undefined, 'entries notes')
+    const lines = [
+      cacheShare
+        ? `${cacheShare} of logged tokens are cache reads, where the model processes previously cached context.`
+        : 'Cache read share is unknown.',
+      'Tokens without cache reads include fresh input, cache writes and output. This count is closer to fresh work.',
+      'Estimated cost uses published API prices. See the appendix for rates.',
+    ]
+    if (breakdown) {
+      for (const gap of breakdown.missing_usage) {
+        lines.push(`${show(gap.purpose ?? gap.role)} (${show(gap.model)}) · ${gap.reason}.`)
+      }
+      if (breakdown.unknown_prices.length) lines.push(`Unknown prices · ${breakdown.unknown_prices.join(', ')}.`)
+      if (breakdown.unpriced_usage.length) lines.push(`Cost unavailable for some logged usage · ${breakdown.unpriced_usage.join(', ')}.`)
+      if (sessionCoveragePartial) lines.push('Some agent records have no confirmed session ID.')
+      if (breakdown.unassigned_phase_tokens) {
+        lines.push(`${count.format(breakdown.unassigned_phase_tokens)} logged tokens fall outside recorded phases.`)
+      }
+      if (!breakdown.by_model.length) lines.push('No agent records available.')
+      if (!breakdown.by_day.length) lines.push('The cycle start date is unknown.')
+    } else {
+      lines.push('This export has no agent usage breakdown.')
+    }
+    for (const line of lines) list.append(element('li', line))
+    parent.append(list)
+  }
+
+  window.renderReport = ({ cycle, app, phases, agents, totals, shipped, prices, usage_breakdown: breakdown }) => {
     const title = [app.name, app.version].filter(Boolean).join(' ') || unknown
     section('title').textContent = title
     document.title = `${title} cycle report`
@@ -246,9 +431,18 @@
     const days = daysElapsed(start, end)
     section('dates').textContent = `${time(cycle.started_at)} to ${time(endValue)} UTC · ${days}${cycle.ended_at ? '' : ' · as of cutoff'}`
     const totalTokens = tokens(totals.tokens)
-    const cacheShare = totalTokens ? `${(100 * totals.tokens.cache_read / totalTokens).toFixed(1)}% cache reads` : null
+    const cacheShare = totalTokens ? `${(100 * totals.tokens.cache_read / totalTokens).toFixed(1)}%` : null
     metric('Estimated API cost', estimate(totals.cost_usd, totals.cost_partial), 'USD')
-    metric('Logged tokens', totalTokens == null ? unknown : count.format(totalTokens), cacheShare)
+    metric('Logged tokens', quantity(totalTokens, totals.tokens_partial), cacheShare && `${cacheShare} cache reads`)
+    const withoutReads = totals.tokens_without_cache_reads ?? (totalTokens == null ? null : totalTokens - totals.tokens.cache_read)
+    metric('Without cache reads', quantity(withoutReads, totals.tokens_partial))
+    metric('Output tokens', quantity(totals.output_tokens ?? totals.tokens?.output, totals.tokens_partial))
+    const sessions = element('span')
+    const taskLabel = totals.delegated_tasks === 1 ? 'delegated task' : 'delegated tasks'
+    const sessionLabel = totals.sessions === 1 ? 'session' : 'sessions'
+    sessions.append(quantity(totals.delegated_tasks), ` ${taskLabel} · `, quantity(totals.sessions), ` ${sessionLabel}`)
+    if (totals.sessions != null && totals.sessions_partial) sessions.append(' ', element('span', 'partial', 'badge'))
+    metric('Agent activity', sessions, null, 'session-metric')
     const build = typeof app.build === 'object' ? app.build?.number ?? app.build?.build_number ?? app.build?.id : app.build
     metric('Release build', build)
     metric('TestFlight builds', Array.isArray(shipped.builds) ? count.format(shipped.builds.length) : unknown)
@@ -263,19 +457,55 @@
     evidence(shippedSection, 'Posts', shipped.posts)
 
     timeline(section('timeline'), phases, start, end)
-    table(section('agents'), [
+    const usage = section('usage')
+    const phaseCard = card(usage, 'Tokens by phase')
+    const providers = Object.keys(providerColors).filter(provider =>
+      provider !== unknown || phases.some(phase => phase.usage?.by_provider[provider] != null))
+    if (phases.length) {
+      const legend = element('div', undefined, 'legend detail')
+      for (const provider of providers) {
+        const key = element('span', undefined, 'legend-key')
+        const swatch = element('span', undefined, 'swatch')
+        swatch.style.setProperty('--provider', providerColors[provider])
+        key.append(swatch, provider)
+        legend.append(key)
+      }
+      phaseCard.append(legend)
+    }
+    barChart(phaseCard, phases.map(phase => ({ ...phase, ...phase.usage })), row => row.phase,
+      row => providers.map(provider => [provider, row.by_provider?.[provider] ?? 0]))
+    barChart(card(usage, 'Tokens by model'), breakdown?.by_model, row => row.display_name,
+      row => [[row.provider, row.tokens]])
+    dailyChart(card(usage, 'Daily tokens (UTC)', 'daily'), breakdown?.by_day)
+    modelWork(card(usage, 'Who did what'), breakdown?.by_model)
+
+    const work = section('work')
+    table(card(work, 'By work type'), [
+      ['Work type', '22%'], ['Records', '12%', 'amount'], ['Tokens', '20%', 'amount'],
+      ['Without cache reads', '26%', 'amount'], ['Est. cost', '20%', 'amount'],
+    ], breakdown?.by_work_type.map(row => [
+      row.role, count.format(row.records), quantity(row.tokens, row.tokens_partial),
+      quantity(row.tokens_without_cache_reads, row.tokens_partial), estimate(row.cost_usd, row.cost_partial),
+    ]), 'No agent records')
+    table(card(work, 'Largest records'), [['Purpose', '52%'], ['Model', '29%'], ['Tokens', '19%', 'amount']],
+      breakdown?.largest_records.map(row => [
+        row.role === 'orchestration' ? `Orchestrator · ${show(row.purpose)}` : row.purpose,
+        row.models.map(show).join(' + '),
+        quantity(row.tokens),
+      ]), 'No usage recorded')
+    readingNotes(card(work, 'How to read this'), breakdown, cacheShare, totals.sessions_partial)
+
+    const appendix = section('appendix')
+    appendix.append(element('h3', 'Agent cost and usage'))
+    table(appendix, [
       ['Model / effort', '25%'], ['Role / purpose', '43%'],
       ['Tokens', '15%', 'amount'], ['Est. cost', '17%', 'amount'],
     ], agents.map(agent => [
       `${show(agent.model)} · ${show(agent.effort)}`,
-      [agent.role ?? agent.kind, agent.purpose].filter(Boolean).join(' · '),
+      [agent.work_type === 'orchestration' ? 'orchestrator' : agent.role ?? agent.kind, agent.purpose].filter(Boolean).join(' · '),
       agent.tokens ? count.format(tokens(agent.tokens)) : unknown,
       estimate(agent.cost_usd),
     ]))
-    table(section('cost'), [['Phase'], ['Estimated USD', '24%', 'amount']],
-      phases.map(phase => [phase.phase, estimate(phase.cost_usd, phase.cost_partial)]))
-
-    const appendix = section('appendix')
     appendix.append(element('h3', 'Commits'))
     table(appendix, [['Commit', '16%'], ['Time (UTC)', '27%'], ['Subject']],
       shipped.commits?.map(commit => [commit.sha, time(commit.date), commit.subject]), 'No commits in range')
@@ -292,7 +522,8 @@
       ['Ext. write', '12%', 'amount'], ['Read', '10%', 'amount'],
       ['Output', '10%', 'amount'], ['Source'],
     ], rates.map(([model, rate]) => [
-      model, rate.input, rate.cache_write, rate.cache_write_extended, rate.cache_read, rate.output, source(rate.source),
+      model, rate.input, rate.cache_write, rate.cache_write_extended,
+      model.startsWith('claude-') ? Number((rate.input * .1).toPrecision(10)) : rate.cache_read, rate.output, source(rate.source),
     ]))
     if (rates.length) {
       const note = element('p', 'Estimates use standard short-context rates. Claude reads use 0.1× base input. Write rates are 5 min and 1 h for Claude, 30 min and 12 h for OpenAI. Codex reports one write bucket, estimated at 30 min.', 'detail')
