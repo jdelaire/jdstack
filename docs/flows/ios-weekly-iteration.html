@@ -158,7 +158,7 @@
       </ul>
       <div class="gate"><b>User gate</b>Manual release projects only: the user decides when to release the approved version.</div>
       <ul>
-        <li>On public release: post each selected Reel once through the project publishing route, one per day: release Reel on D+0 (or once its videos are verified), then feature Reels one per day. Track every post separately, reconcile before retrying.</li>
+        <li>On public release: create each selected Reel once through the project publishing route, scheduled one per day: release Reel on D+0, then feature Reels. Send the preview links. Publication is not tracked.</li>
       </ul>
       <div class="meta">
         <span class="chip timer">review check every 12h</span>
@@ -175,7 +175,7 @@
       </ul>
     </div>
 
-    <div class="end"><b>Complete.</b> Every selected post verified. Disable owned schedules, delete the work root and registered temp paths after checking nothing still uses them, report version, submission state, post URLs, report path and totals, and space freed. Stop. The next cycle needs a new invocation.</div>
+    <div class="end"><b>Complete at public release.</b> Report saved and every selected post created and scheduled. Disable owned schedules, delete the work root and registered temp paths after checking nothing still uses them, report version, submission state, post preview links, report path and totals, and space freed. Stop. The next cycle needs a new invocation.</div>
   </div>
 
   <div class="grid2">
@@ -192,7 +192,7 @@
       <h4>Recovery</h4>
       <ul>
         <li>Uncertain submit: query asc before retrying.</li>
-        <li>Uncertain post: check the account before posting again.</li>
+        <li>Uncertain post: check the route's drafts before creating it again.</li>
         <li>Questions saved <code>pending</code>, then <code>sent</code>. The readiness question retries every 5 min until delivered.</li>
         <li>Rejection keeps the cycle; ask only the blocking question.</li>
         <li>Retry a pending or failed report at its original cutoff.</li>
