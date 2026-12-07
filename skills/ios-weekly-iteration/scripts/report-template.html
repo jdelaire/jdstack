@@ -443,7 +443,7 @@
     sessions.append(quantity(totals.delegated_tasks), ` ${taskLabel} · `, quantity(totals.sessions), ` ${sessionLabel}`)
     if (totals.sessions != null && totals.sessions_partial) sessions.append(' ', element('span', 'partial', 'badge'))
     metric('Agent activity', sessions, null, 'session-metric')
-    const build = typeof app.build === 'object' ? app.build?.number ?? app.build?.build_number ?? app.build?.id : app.build
+    const build = typeof app.build === 'object' ? app.build?.number ?? app.build?.build_number ?? app.build?.id : app.build ?? app.build_number ?? app.build_id
     metric('Release build', build)
     metric('TestFlight builds', Array.isArray(shipped.builds) ? count.format(shipped.builds.length) : unknown)
 

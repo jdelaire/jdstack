@@ -25,9 +25,9 @@ Keep a JSON checkpoint with these fields. Null means not yet resolved; fill fiel
 | `testing` | Thread rename status, simulator verification (device, candidate source, per-check results, screenshot paths, device-only checks), available-at UTC, readiness-at UTC, ready-question state/reference, tested build, `builds` with all verified TestFlight builds for this cycle, user completion response, last TestFlight feedback check UTC, and feedback items with source (thread message or TestFlight submission ID), build, status, and fixing build |
 | `package` | Manifest path (`manifest`) and SHA-256 identity. The manifest has `source_commit` and an `evidence` list with test and performance results. |
 | `submission_approval` | Exact package identity, user response reference, and time |
-| `review` | Thread rename status, last observed state, observed-at UTC, approval evidence, and exact-version public-release evidence |
+| `review` | Thread rename status, last observed state, observed-at UTC, approval evidence, and exact-version public-release evidence with its verified UTC release time (`released_at`), kept apart from polling times |
 | `publishing` | Thread rename status, intended account and route, authentication status, public-release trigger, user choice for optional feature posts, and a post list. Each entry has a stable key, release/feature kind, selected/skipped state, video/caption paths and hashes, status, attempt identity, provider job/container IDs, and verified post ID/URL |
-| `report` | `status` is `pending`, `done`, `failed` or `skipped`. Set `pending` with fixed UTC `cutoff_at` before collection. Record `json_path`, `json_sha256`, `pdf_path` and `pdf_sha256` for available outputs, and the error or skip reason when applicable. Use `skipped` for an explicit user waiver. Renderer dependency skips record `failed` so the user can retry after setup. Pre-change completed cycles have no report field. |
+| `report` | `status` is `pending`, `done`, `failed` or `skipped`. Set `pending` with fixed UTC `cutoff_at`, copied from `review`'s saved `released_at`, before collection. Record `json_path`, `json_sha256`, `pdf_path` and `pdf_sha256` for available outputs, and the error or skip reason when applicable. Use `skipped` for an explicit user waiver. Renderer dependency skips record `failed` so the user can retry after setup. Pre-change completed cycles have no report field. |
 | `working_files` | Absolute work root, outside paths registered before use with their writer and `temp` or `keep` kind, superseded-build pruning status, terminal cleanup status, deleted paths with bytes freed, and skipped paths with reason |
 | `schedules` | Owned task IDs, purpose, creation request ID, bound thread, and returned next-run time |
 | `updated_at` | Last saved UTC timestamp |
@@ -76,9 +76,10 @@ Choose the next action from the saved phase:
 | Submission confirmed, selected videos not all verified | Generate or finish the missing videos alongside review checks |
 | Submitted version pending | Register or retain a review continuation every 12 hours |
 | Exact version approved, not publicly released | Finish and verify any missing or stale selected videos and captions; wait for public release under the configured manual or automatic policy |
-| Exact approved version publicly released | Verify release evidence, finish any unverified selected videos, verify target-account authentication, then complete the Instagram step |
+| Exact approved version publicly released | Verify release evidence, generate the cycle report with its cutoff at release, finish any unverified selected videos, verify target-account authentication, then complete the Instagram step |
 | Some selected posts verified, others unfinished | Preserve verified post receipts; publish or reconcile only unfinished selected posts |
-| Every remaining selected post verified, with named user-directed removals recorded | Collect and render the cycle report, then disable schedules and complete the cycle |
+| Released, any posting or completion row | Reconcile the report first: create it if absent, retry `pending` or `failed` at its saved `cutoff_at`, leave `done` or `skipped` alone |
+| Every remaining selected post verified, with named user-directed removals recorded | Disable schedules and complete the cycle |
 | Cycle complete with report `pending` or `failed` | Retry report only at its saved `cutoff_at`. Resume no release or publishing actions. |
 | Cycle complete or cancelled, working-file cleanup unfinished | Retry cleanup only; take no release or publishing action |
 
