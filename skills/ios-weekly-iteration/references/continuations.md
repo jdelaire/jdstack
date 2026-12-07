@@ -32,9 +32,9 @@ Keep a JSON checkpoint with these fields. Null means not yet resolved; fill fiel
 | `schedules` | Owned task IDs, purpose, creation request ID, bound thread, and returned next-run time |
 | `updated_at` | Last saved UTC timestamp |
 
-Derive stable package identity from a saved manifest containing exact app/version/build IDs, source revision, metadata diff or file hashes, video and caption hashes, and release behavior. A new identity invalidates prior submission approval. Preserve actual user replies as evidence or reference retrievable originating-thread messages. Never store credentials, tokens, or private key contents.
+Derive stable package identity from a saved manifest containing exact app/version/build IDs, source revision, metadata diff or file hashes, selected post keys, and release behavior. Video and caption hashes live in `publishing.posts`, outside the package identity, because the videos are made after submission. A new identity invalidates prior submission approval. Preserve actual user replies as evidence or reference retrievable originating-thread messages. Never store credentials, tokens, or private key contents.
 
-Include every selected post in the package identity. For an older checkpoint with a single video and caption, preserve its release-only scope; extra files on disk do not select feature posts. Record an explicit later request to publish additional posts with its own asset identities and user evidence. A request after cycle completion uses separate durable publishing state and receipts, leaving the submitted package immutable. It is a publishing follow-up, not a new release cycle or a reason to renew or repeat the completed App Store submission.
+List every selected post key in the package. For an older checkpoint with a single video and caption, preserve its release-only scope; extra files on disk do not select feature posts. Record an explicit later request to publish additional posts with its own asset identities and user evidence. A request after cycle completion uses separate durable publishing state and receipts, leaving the submitted package immutable. It is a publishing follow-up, not a new release cycle or a reason to renew or repeat the completed App Store submission.
 
 Hold exclusive mutation ownership while reading, changing, and saving state. Save JSON to a temporary file in the same directory and atomically replace the checkpoint. Check its identity before writing so another cycle cannot be overwritten.
 
@@ -70,12 +70,13 @@ Choose the next action from the saved phase:
 | Testing due, no completion response | Retain a recovery wakeup, deliver readiness once, then disable after delivery is established |
 | Readiness already asked, no reply | Retain question and wait without duplicate prompts |
 | User finished testing, blockers resolved | Prepare package immediately |
-| Assets ready, Instagram connection unavailable before public release | Record deferred sign-in; continue package presentation and authorized submission |
+| Instagram connection unavailable before public release | Record deferred sign-in; continue the current phase under its existing gates |
 | Package ready, no matching submission go | Present package and ask go |
 | Matching go saved | Validate and submit, reconciling remote state first |
+| Submission confirmed, selected videos not all verified | Generate or finish the missing videos alongside review checks |
 | Submitted version pending | Register or retain a review continuation every 12 hours |
-| Exact version approved, not publicly released | Retain prepared assets; wait for public release under the configured manual or automatic policy |
-| Exact approved version publicly released | Verify release evidence and target-account authentication, then complete the Instagram step |
+| Exact version approved, not publicly released | Finish and verify any missing or stale selected videos and captions; wait for public release under the configured manual or automatic policy |
+| Exact approved version publicly released | Verify release evidence, finish any unverified selected videos, verify target-account authentication, then complete the Instagram step |
 | Some selected posts verified, others unfinished | Preserve verified post receipts; publish or reconcile only unfinished selected posts |
 | Every remaining selected post verified, with named user-directed removals recorded | Collect and render the cycle report, then disable schedules and complete the cycle |
 | Cycle complete with report `pending` or `failed` | Retry report only at its saved `cutoff_at`. Resume no release or publishing actions. |

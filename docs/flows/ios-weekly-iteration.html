@@ -128,8 +128,8 @@
       <h3>Prepare the release package <span class="state">phase: preparation</span></h3>
       <ul>
         <li>Metadata and What's New through asc skills, dry run first. Screenshots and locales if changes need them.</li>
-        <li>Release Reel and caption from the release-video skill. Optional feature Reels if the user picks them.</li>
-        <li>Copy cited evidence out of the work root, then write the manifest with IDs, commit, evidence, metadata diff, video and caption hashes. SHA-256 is the package identity.</li>
+        <li>Pick the post set: release Reel, plus feature Reels if the user picks them. No videos yet.</li>
+        <li>Copy cited evidence out of the work root, then write the manifest with IDs, commit, evidence, metadata diff and ordered post keys. SHA-256 is the package identity.</li>
       </ul>
     </div>
 
@@ -143,7 +143,7 @@
         <li><code>asc-release-flow</code>: stage, dry run, validate, submit. Blockers go to <code>asc-submission-health</code>.</li>
         <li>Confirm the remote submission ID. A local success message does not count.</li>
       </ul>
-      <div class="loop repair"><b>Repair loop.</b> A material change to build, metadata or assets means a new package identity, so the go is asked again.</div>
+      <div class="loop repair"><b>Repair loop.</b> A material change to build, metadata or release behavior means a new package identity, so the go is asked again.</div>
       <div class="meta"><span class="chip title">[IN REVIEW] AppName Version</span></div>
     </div>
 
@@ -151,12 +151,13 @@
       <div class="dot">6</div>
       <h3>Monitor and publish <span class="state">phase: monitoring</span></h3>
       <ul>
+        <li>Right after submission: make and verify each selected Reel and caption from the submitted build with the release-video skill, save hashes in <code>publishing.posts</code>, send them to the user. Revisions need no new go.</li>
         <li>Check the exact version every 12 hours through approval to public release.</li>
         <li>Approval alone, including <code>PENDING_DEVELOPER_RELEASE</code>, never permits posting.</li>
       </ul>
       <div class="gate"><b>User gate</b>Manual release projects only: the user decides when to release the approved version.</div>
       <ul>
-        <li>On public release: post each selected Reel once through the project publishing route, one per day: release Reel on D+0, feature Reels on D+1, D+2, D+3. Track every post separately, reconcile before retrying.</li>
+        <li>On public release: post each selected Reel once through the project publishing route, one per day: release Reel on D+0 (or once its videos are verified), then feature Reels one per day. Track every post separately, reconcile before retrying.</li>
       </ul>
       <div class="meta">
         <span class="chip timer">review check every 12h</span>
