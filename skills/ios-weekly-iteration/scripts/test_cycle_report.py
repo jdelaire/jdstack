@@ -111,10 +111,12 @@ class CycleReportTests(unittest.TestCase):
         if rows:
             self.write_log(self.claude_root / "claude-parent.jsonl", *rows)
 
-    def write_codex(self, file, session_id, *rows, prompt="Work\nCycle: c1"):
+    def write_codex(self, file, session_id, *rows, prompt="Work\nCycle: c1",
+                    started_at=START, thread_source=None):
         self.write_log(
             file,
-            {"type": "session_meta", "timestamp": START, "payload": {"id": session_id}},
+            {"type": "session_meta", "timestamp": started_at,
+             "payload": {"id": session_id, "thread_source": thread_source}},
             {"type": "turn_context", "payload": {"turn_id": "turn-1", "model": "gpt-6.2-sol", "effort": "high"}},
             codex_message("user", "Injected T3 context"),
             codex_message("user", prompt),
@@ -230,6 +232,94 @@ class CycleReportTests(unittest.TestCase):
             meta["timestamp"] = start
             self.write_log(path, meta, *rows)
         self.assertEqual([agent["tokens"]["input"] for agent in self.report()["agents"]], [30, 20])
+
+    def test_codex_assigns_simultaneous_delegates_to_distinct_rollouts(self):
+        self.state["agents"] = [
+            {"kind": "codex", "started_at": FIRST, "purpose": "Review the launch plan"},
+            {"kind": "codex", "started_at": FIRST, "purpose": "Draft the release notes"},
+        ]
+        self.write_codex(
+            self.codex_active / "rollout-closer.jsonl", "closer",
+            codex_usage(SECOND, "response", 20, 0, 10),
+            prompt="Cycle: c1\nDraft the release notes", started_at="2026-12-05T00:01:01Z",
+        )
+        self.write_codex(
+            self.codex_archive / "rollout-farther.jsonl", "farther",
+            codex_usage(SECOND, "response", 30, 0, 10),
+            prompt="Cycle: c1\nReview the launch plan", started_at="2026-12-05T00:00:55Z",
+        )
+        self.assertEqual([agent["tokens"] and agent["tokens"]["input"] for agent in self.report()["agents"]],
+                         [30, 20])
+
+    def test_codex_leaves_indistinguishable_simultaneous_delegates_unassigned(self):
+        self.state["agents"] = [
+            {"kind": "codex", "started_at": FIRST, "purpose": "Review"},
+            {"kind": "codex", "started_at": FIRST, "purpose": "Review"},
+        ]
+        for name, tokens in (("a", 20), ("b", 30)):
+            self.write_codex(
+                self.codex_active / f"rollout-{name}.jsonl", name, codex_usage(SECOND, "response", tokens, 0, 10),
+                prompt="Cycle: c1\nReview", started_at="2026-12-05T00:01:00Z",
+            )
+        self.assertEqual([agent["tokens"] for agent in self.report()["agents"]], [None, None])
+
+    def test_codex_reassigns_flexible_match_when_another_delegate_has_one_candidate(self):
+        self.state["agents"] = [
+            {"kind": "codex", "started_at": FIRST},
+            {"kind": "codex", "started_at": END},
+        ]
+        self.write_codex(
+            self.codex_active / "rollout-flexible.jsonl", "flexible",
+            codex_usage(END, "response", 30, 0, 10), started_at=FIRST,
+        )
+        self.write_codex(
+            self.codex_archive / "rollout-earlier.jsonl", "earlier",
+            codex_usage(END, "response", 20, 0, 10), started_at=START,
+        )
+        agents = self.report()["agents"]
+        self.assertEqual([agent["tokens"] and agent["tokens"]["input"] for agent in agents], [20, 30])
+
+    def test_codex_delegate_skips_main_rollout(self):
+        self.state["agents"] = [{"kind": "codex", "started_at": FIRST}]
+        self.write_codex(
+            self.codex_active / "rollout-main.jsonl", "main",
+            codex_usage(SECOND, "response", 50, 0, 10), started_at=FIRST, thread_source="user",
+        )
+        self.assertIsNone(self.report()["agents"][0]["tokens"])
+
+    def test_codex_delegate_skips_rollout_far_from_checkpoint_start(self):
+        self.state["agents"] = [{"kind": "codex", "started_at": FIRST}]
+        self.write_codex(
+            self.codex_active / "rollout-old.jsonl", "old",
+            codex_usage(SECOND, "response", 50, 0, 10), started_at="2026-12-04T23:00:00Z",
+        )
+        self.assertIsNone(self.report()["agents"][0]["tokens"])
+
+    def test_claude_delegate_matches_first_prompt_and_reserves_main_transcript(self):
+        def prompt(text, at=FIRST):
+            return {"type": "user", "timestamp": at, "message": {"role": "user", "content": text}}
+
+        self.add_claude(prompt("Cycle: c1\nBuild the preview"), claude("main", SECOND, 90))
+        self.state["agents"].append({
+            "kind": "claude-delegate", "started_at": FIRST, "session_match": "Cycle: c1 Build the preview",
+        })
+        self.write_log(
+            self.claude_root / "delegate.jsonl",
+            prompt([{"type": "text", "text": "Cycle: c1\nBuild the preview"}], "2026-12-05T00:00:55Z"),
+            claude("delegate", SECOND, 18),
+        )
+        self.write_log(
+            self.claude_root / "different-task.jsonl",
+            prompt("Cycle: c1\nReview the preview"), claude("other", SECOND, 42),
+        )
+        self.write_log(
+            self.claude_root / "later-prompt.jsonl",
+            prompt("Other project"), prompt("Cycle: c1\nBuild the preview"), claude("later", SECOND, 62),
+        )
+        report = self.report()
+        self.assertEqual([agent["tokens"] and agent["tokens"]["output"] for agent in report["agents"]], [90, 18])
+        self.assertEqual(report["totals"]["sessions"], 2)
+        self.assertFalse(report["totals"]["tokens_partial"])
 
     def test_claude_subagent_uses_agent_id_not_shared_session_id(self):
         self.add_claude(claude("same", FIRST, 9))
@@ -406,6 +496,17 @@ class CycleReportTests(unittest.TestCase):
         self.assertEqual(shipped["items"][0]["status"], "shipped")
         self.assertEqual(shipped["evidence"][0]["result"], "10 ms")
         self.assertEqual([row["subject"] for row in shipped["commits"]], ["Shipped feature"])
+
+    def test_item_visuals_hash_repo_files_and_reject_outside_paths(self):
+        (self.root / "shot.jpg").write_bytes(b"image")
+        metrics = [{"label": "Missing Thai keys", "before": 17, "after": 6}]
+        self.state["backlog"] = {"items": [{"key": "one", "type": "feature", "metrics": metrics, "visuals": [
+            {"path": "shot.jpg", "caption": "Home"}, {"path": "../outside.jpg"}, {"path": "gone.jpg"},
+        ]}]}
+        item = self.report()["shipped"]["items"][0]
+        self.assertEqual(item["visuals"][0]["sha256"], "6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d")
+        self.assertEqual([visual["sha256"] for visual in item["visuals"][1:]], [None, None])
+        self.assertEqual(item["metrics"], metrics)
 
     def test_retry_uses_frozen_phase_boundary(self):
         self.state["report"] = {"status": "failed", "cutoff_at": SECOND}

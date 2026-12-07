@@ -100,6 +100,7 @@
       <ul>
         <li>Bump version once. Create the ASC version draft, copying metadata from the last release.</li>
         <li>Implement, test app logic, then test every feature on a simulator with screenshots. A missing simulator does not block the build; report the gap.</li>
+        <li>Record each feature's best screenshots and each technical-debt item's measured before/after numbers on the backlog item.</li>
         <li>Builds reuse one DerivedData and SwiftPM path in the work root. No builds in <code>/tmp</code> or agent scratchpads. Profiling traces go there too; raw <code>.ktrace</code> leftovers are deleted after each run.</li>
         <li>Each push to <code>main</code> triggers a TestFlight build. Confirm the exact build reaches the tester.</li>
       </ul>
@@ -169,7 +170,7 @@
       <div class="dot report-dot" aria-hidden="true"></div>
       <h3>Cycle report</h3>
       <ul>
-        <li>Runs at public release, alongside posting; the cutoff is the release time. Collect what shipped and agent usage from checkpoint data and local logs.</li>
+        <li>Runs at public release, alongside posting; the cutoff is the release time. Collect what shipped, feature screenshots, debt measurements and agent usage from checkpoint data and local logs.</li>
         <li>Render an offline PDF and commit both artifacts with release evidence. Keep the JSON if PDF rendering fails. Posting continues either way.</li>
       </ul>
     </div>

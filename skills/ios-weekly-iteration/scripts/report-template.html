@@ -110,6 +110,14 @@
   .work-line strong { white-space: nowrap; }
   .notes { color: var(--muted); }
   #price-note { margin-top: 5pt; }
+  .visual-card { break-inside: avoid; }
+  .visuals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8pt; }
+  .visuals figure { margin: 0; text-align: center; }
+  .visuals img { display: block; width: 100%; height: 200pt; object-fit: contain; border-radius: 4pt; background: var(--wash); }
+  .visuals figcaption { margin-top: 3pt; }
+  .visuals .wide { grid-column: 1 / -1; }
+  .visuals .wide img { height: auto; max-height: 230pt; }
+  .change-better { color: var(--green); font-weight: 700; }
 </style>
 <main>
   <header>
@@ -313,6 +321,91 @@
     parent.append(list)
   }
 
+  const debtTypes = ['technical-debt', 'debt', 'fix']
+
+  function shrink(src, maxWidth = 700) {
+    return new Promise(done => {
+      const image = new Image()
+      image.onload = () => {
+        const scale = Math.min(1, maxWidth / image.naturalWidth)
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(image.naturalWidth * scale)
+        canvas.height = Math.round(image.naturalHeight * scale)
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+        done({ src: canvas.toDataURL('image/jpeg', .84), wide: image.naturalWidth > image.naturalHeight })
+      }
+      image.onerror = () => done(null)
+      image.src = src
+    })
+  }
+
+  function featureVisuals(parent, items) {
+    const features = (items ?? []).filter(item => item?.visuals?.length || item && !debtTypes.includes(item.type))
+    if (!features.length) return []
+    parent.append(element('h3', 'Feature visuals'))
+    const pending = []
+    for (const item of features) {
+      const card = element('div', undefined, 'card visual-card')
+      card.append(element('h3', item.title ?? item.key ?? unknown))
+      const visuals = (item.visuals ?? []).slice(0, 3)
+      if (!visuals.length) card.append(element('p', 'No visuals recorded', 'empty'))
+      const grid = element('div', undefined, 'visuals')
+      for (const visual of visuals) {
+        const figure = element('figure')
+        if (visual.src) {
+          const image = element('img')
+          image.alt = visual.caption ?? item.title ?? ''
+          figure.append(image)
+          pending.push(shrink(visual.src).then(async result => {
+            if (!result) return figure.prepend(element('p', `${visual.path}: unreadable image`, 'empty'))
+            if (result.wide) figure.className = 'wide'
+            image.src = result.src
+            await image.decode()
+          }))
+        } else {
+          figure.append(element('p', `${visual.path ?? unknown}: ${visual.problem ?? 'missing'}`, 'empty'))
+        }
+        if (visual.caption) figure.append(element('figcaption', visual.caption, 'detail'))
+        grid.append(figure)
+      }
+      if (visuals.length) card.append(grid)
+      parent.append(card)
+    }
+    return pending
+  }
+
+  const precise = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4 })
+  const measure = number => Number.isInteger(number) ? count.format(number) : precise.format(number)
+
+  function change(metric) {
+    const { before, after, unit = '', better } = metric
+    if (typeof before !== 'number' || typeof after !== 'number') return ''
+    const delta = after - before
+    const sign = delta > 0 ? '+' : ''
+    const percent = before ? ` (${sign}${measure(Number((100 * delta / before).toPrecision(2)))}%)` : ''
+    const text = `${sign}${measure(Number(delta.toPrecision(12)))}${unit ? ` ${unit}` : ''}${percent}`
+    const improved = better === 'lower' ? delta < 0 : better === 'higher' ? delta > 0 : false
+    return improved ? element('span', text, 'change-better') : text
+  }
+
+  function measuredResults(parent, items) {
+    const rows = []
+    for (const item of items ?? []) {
+      const title = item?.title ?? item?.key ?? unknown
+      const metrics = Array.isArray(item?.metrics) ? item.metrics : []
+      for (const metric of metrics) {
+        const label = element('span', metric.label ?? unknown)
+        if (metric.source) label.append(element('div', metric.source, 'detail'))
+        const value = number => number == null ? unknown : `${typeof number === 'number' ? measure(number) : number}${metric.unit ? ` ${metric.unit}` : ''}`
+        rows.push([title, label, value(metric.before), value(metric.after), change(metric)])
+      }
+      if (!metrics.length && debtTypes.includes(item?.type)) rows.push([title, element('span', 'no measurement', 'empty'), '', '', ''])
+    }
+    if (!rows.length) return
+    parent.append(element('h3', 'Measured results'))
+    table(parent, [['Item', '24%'], ['Measure', '30%'], ['Before', '14%', 'amount'], ['After', '14%', 'amount'], ['Change', '18%', 'amount']], rows)
+  }
+
   function duration(milliseconds) {
     const minutes = Math.round(milliseconds / 60000)
     if (minutes < 1) return '<1 min'
@@ -450,6 +543,8 @@
     const shippedSection = section('shipped')
     table(shippedSection, [['Item', '31%'], ['Type', '16%'], ['Status', '16%'], ['Evidence']],
       shipped.items?.map(item => [item.title ?? item.key, item.type, item.status, item.evidence]), 'No backlog items')
+    measuredResults(shippedSection, shipped.items)
+    const visualsLoaded = featureVisuals(shippedSection, shipped.items)
     evidence(shippedSection, 'Test and performance evidence', shipped.evidence)
     evidence(shippedSection, 'TestFlight builds', shipped.builds)
     evidence(shippedSection, 'TestFlight feedback and fixes', shipped.feedback)
@@ -530,6 +625,7 @@
       note.id = 'price-note'
       appendix.append(note)
     }
+    return Promise.all(visualsLoaded)
   }
 </script>
 </html>

@@ -1,16 +1,18 @@
 import argparse
+import hashlib
 import json
 import math
 import re
 import subprocess
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
 TOKEN_FIELDS = ("input", "cache_write", "cache_write_1h", "cache_write_5m", "cache_read", "output")
 CODEX_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
+START_TOLERANCE = timedelta(minutes=2)
 
 
 @dataclass(frozen=True)
@@ -22,11 +24,12 @@ class Usage:
 
 
 @dataclass(frozen=True)
-class Rollout:
+class Transcript:
     path: Path
     session_id: str
     started_at: datetime | None
-    prompts: tuple
+    prompts: tuple[str, ...]
+    is_main: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -129,15 +132,35 @@ def claude_usage(path, start, end, agent):
     return list(snapshots.values())
 
 
+def prompt_text(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(item["text"] for item in (content or [])
+                     if isinstance(item, dict) and isinstance(item.get("text"), str))
+
+
+def claude_header(path):
+    for row in json_lines(path):
+        if row.get("type") != "user" or row.get("isMeta") or row.get("isSidechain"):
+            continue
+        text = prompt_text((row.get("message") or {}).get("content"))
+        if text.strip():
+            return Transcript(path, path.stem, timestamp(row.get("timestamp")), (text,))
+    return Transcript(path, path.stem, None, ())
+
+
 def rollout_header(path, read_prompts=True, latest=None):
     session_id = None
     started_at = None
+    is_main = None
     prompts = []
     for row in json_lines(path):
         payload = row.get("payload") or {}
         if row.get("type") == "session_meta":
             session_id = payload.get("id") or payload.get("session_id")
             started_at = timestamp(payload.get("timestamp") or row.get("timestamp"))
+            source = payload.get("thread_source")
+            is_main = source == "user" if source else None
             if not read_prompts or (latest and started_at and started_at > latest):
                 break
         if row.get("type") != "response_item" or payload.get("type") != "message":
@@ -145,30 +168,116 @@ def rollout_header(path, read_prompts=True, latest=None):
         if payload.get("role") == "assistant":
             break
         if payload.get("role") == "user":
-            prompts.append("\n".join(item.get("text", "") for item in payload.get("content", [])))
-    return Rollout(path, session_id or str(path.resolve()), started_at, tuple(prompts))
+            prompts.append(prompt_text(payload.get("content")))
+    return Transcript(path, session_id or str(path.resolve()), started_at, tuple(prompts), is_main)
 
 
-def nearest_rollout(agent, choices):
-    if len(choices) == 1:
-        return choices[0]
-    start = timestamp(agent.get("started_at"))
-    if not start or not choices or any(not choice.started_at for choice in choices):
+def word_pairs(text):
+    words = re.findall(r"\w+", text.casefold())
+    return set(zip(words, words[1:]))
+
+
+def cycle_prompt_pattern(cycle_id):
+    return re.compile(rf"(?m)^[ \t]*Cycle:[ \t]*{re.escape(cycle_id)}[ \t]*\r?$") if cycle_id else None
+
+
+def cycle_transcript(transcript, pattern, end):
+    if transcript.started_at and transcript.started_at > end:
         return None
-    by_distance = sorted(choices, key=lambda choice: abs(choice.started_at - start))
-    if abs(by_distance[0].started_at - start) < abs(by_distance[1].started_at - start):
-        return by_distance[0]
-    return None
+    prompts = tuple(text for text in transcript.prompts if pattern is None or pattern.search(text))
+    return replace(transcript, prompts=prompts) if prompts else None
 
 
-def choose_rollout(agent, rollouts, cycle_pattern):
-    matches = [rollout for rollout in rollouts if any(cycle_pattern.search(text) for text in rollout.prompts)]
-    hint = agent.get("session_match")
-    if hint:
-        hinted = [rollout for rollout in (matches or rollouts) if any(hint in text for text in rollout.prompts)]
-        if hinted:
-            return nearest_rollout(agent, hinted)
-    return nearest_rollout(agent, matches)
+def match_transcripts(agents, pending, transcripts, require_hint, end):
+    if not pending:
+        return {}
+    candidates = {}
+    for transcript in transcripts:
+        candidates.setdefault(transcript.session_id, transcript)
+
+    preferences = {}
+    for index in pending:
+        agent = agents[index]
+        start = timestamp(agent.get("started_at"))
+        stop = timestamp(agent.get("ended_at")) or end
+        is_main = agent["kind"].endswith("-main")
+        hint = " ".join((agent.get("session_match") or "").casefold().split())
+        role = (agent.get("role") or "").casefold()
+        purpose = word_pairs(agent.get("purpose") or "")
+        options = []
+        for sid, transcript in candidates.items():
+            if transcript.is_main is not None and transcript.is_main != is_main:
+                continue
+            if transcript.started_at and transcript.started_at > stop:
+                continue
+            if start and (not transcript.started_at or abs(transcript.started_at - start) > START_TOLERANCE):
+                continue
+            hinted = bool(hint) and any(
+                hint in " ".join(text.casefold().split()) for text in transcript.prompts
+            )
+            if require_hint and not hinted:
+                continue
+            role_matches = bool(role) and any(
+                f"act as the {role} sub-agent" in text.casefold() for text in transcript.prompts
+            )
+            purpose_matches = max(len(purpose & word_pairs(text)) for text in transcript.prompts)
+            distance = abs(transcript.started_at - start) if start else timedelta()
+            options.append((not hinted, not role_matches, -purpose_matches, distance, sid))
+        options.sort()
+        if options and not options[0][0]:
+            options = [option for option in options if not option[0]]
+        if options and (start or len(options) == 1):
+            preferences[index] = options
+
+    owners = {}
+
+    def claim(index, visited):
+        choices = [sid for *_, sid in preferences[index] if sid not in visited]
+        for sid in choices:
+            if sid not in owners:
+                owners[sid] = index
+                return True
+        for sid in choices:
+            if sid not in visited:
+                visited.add(sid)
+                if claim(owners[sid], visited):
+                    owners[sid] = index
+                    return True
+        return False
+
+    def tied(options):
+        return len(options) > 1 and options[0][:-1] == options[1][:-1]
+
+    ambiguous = [index for index in preferences if tied(preferences[index])]
+    for index in sorted(set(preferences) - set(ambiguous), key=lambda index: (preferences[index][0][:-1], index)):
+        claim(index, set())
+    for index in sorted(ambiguous, key=lambda index: (preferences[index][0][:-1], index)):
+        free = [option for option in preferences[index] if option[-1] not in owners]
+        if free and not tied(free):
+            owners[free[0][-1]] = index
+    return {index: candidates[sid].path for sid, index in owners.items()}
+
+
+def claude_files(agents, root, cycle_id, end):
+    indices = [i for i, agent in enumerate(agents) if (agent.get("kind") or "").startswith("claude-")]
+    pending = [i for i in indices if agents[i]["kind"] == "claude-delegate" and not agents[i].get("session_id")]
+    reserved = {agents[i]["session_id"] for i in indices if agents[i].get("session_id")}
+    assigned = {}
+    used = set()
+    for index in sorted(indices, key=lambda i: agents[i]["kind"] != "claude-main"):
+        path = claude_file(root, agents[index])
+        if path is not None and path not in used:
+            assigned[index] = path
+            used.add(path)
+    if pending:
+        pattern = cycle_prompt_pattern(cycle_id)
+        transcripts = (cycle_transcript(claude_header(path), pattern, end)
+                       for path in sorted(root.glob("*.jsonl")) if path.stem not in reserved)
+        assigned.update(match_transcripts(
+            agents, pending, (transcript for transcript in transcripts if transcript),
+            require_hint=pattern is None, end=end,
+        ))
+    return assigned
 
 
 def codex_files(agents, roots, cycle_id, end):
@@ -178,44 +287,39 @@ def codex_files(agents, roots, cycle_id, end):
     paths = list(dict.fromkeys(path.resolve() for root in roots for path in sorted(root.rglob("*.jsonl"))))
     explicit = {agents[index]["codex_session_id"] for index in indices if agents[index].get("codex_session_id")}
     identified = {}
-    matches = {}
     for path in paths:
         if not any(path.stem == sid or path.stem.endswith(f"-{sid}") for sid in explicit):
             continue
         rollout = rollout_header(path, read_prompts=False)
         if rollout.session_id in explicit:
             identified.setdefault(rollout.session_id, rollout.path)
+
     pending = [index for index in indices if not agents[index].get("codex_session_id")]
+    transcripts = {}
+    pattern = cycle_prompt_pattern(cycle_id)
     if pending or explicit - identified.keys():
-        cycle_pattern = re.compile(rf"(?m)^\s*Cycle:[ \t]*{re.escape(cycle_id or '')}[ \t]*$")
-        hints = [agents[index]["session_match"] for index in pending if agents[index].get("session_match")]
         for path in paths:
             rollout = rollout_header(path, read_prompts=bool(pending), latest=end)
             if rollout.session_id in explicit:
                 identified.setdefault(rollout.session_id, rollout.path)
-            elif any(cycle_pattern.search(text) or any(hint in text for hint in hints) for text in rollout.prompts):
-                matches.setdefault(rollout.session_id, rollout)
+            elif transcript := cycle_transcript(rollout, pattern, end):
+                transcripts.setdefault(transcript.session_id, transcript)
 
     assigned = {}
-    used = set()
-    for index in indices:
+    for index in sorted(indices, key=lambda i: agents[i]["kind"] != "codex-main"):
         sid = agents[index].get("codex_session_id")
-        if sid in identified and sid not in used:
-            assigned[index] = identified[sid]
-            used.add(sid)
+        if sid in identified:
+            assigned[index] = identified.pop(sid)
 
-    while pending and matches:
-        proposals = {}
-        for index in pending:
-            match = choose_rollout(agents[index], list(matches.values()), cycle_pattern)
-            if match is not None:
-                proposals.setdefault(match.session_id, []).append(index)
-        unique = [(sid, indices[0]) for sid, indices in proposals.items() if len(indices) == 1]
-        if not unique:
-            break
-        for sid, index in unique:
-            assigned[index] = matches.pop(sid).path
-            pending.remove(index)
+    main = [index for index in pending if agents[index]["kind"] == "codex-main"]
+    main_paths = match_transcripts(agents, main, transcripts.values(), require_hint=pattern is None, end=end)
+    reserved = set(main_paths.values())
+    delegates = [index for index in pending if agents[index]["kind"] == "codex"]
+    assigned.update(main_paths)
+    assigned.update(match_transcripts(
+        agents, delegates, (transcript for transcript in transcripts.values() if transcript.path not in reserved),
+        require_hint=pattern is None, end=end,
+    ))
     return assigned
 
 
@@ -452,13 +556,34 @@ def commit_range(repo, start, end):
     return [dict(zip(("sha", "date", "subject"), line.split("\t", 2))) for line in result.stdout.splitlines()]
 
 
+def file_sha256(repo, relative):
+    if not isinstance(relative, str):
+        return None
+    root = Path(repo).resolve()
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def item_with_visuals(item, repo):
+    if not isinstance(item, dict) or not isinstance(item.get("visuals"), list):
+        return item
+    visuals = [
+        {**visual, "sha256": file_sha256(repo, visual.get("path"))}
+        for visual in item["visuals"] if isinstance(visual, dict)
+    ]
+    return {**item, "visuals": visuals}
+
+
 def shipped_data(state, app, repo):
     package = state.get("package") or {}
     manifest = read_manifest(package, repo)
     testing = state.get("testing") or {}
     publishing = state.get("publishing") or {}
+    items = (state.get("backlog") or {}).get("items")
     return {
-        "items": (state.get("backlog") or {}).get("items"),
+        "items": [item_with_visuals(item, repo) for item in items] if isinstance(items, list) else items,
         "commits": commit_range(repo, app.get("version_bump_commit"), manifest.get("source_commit")),
         "evidence": manifest.get("evidence"),
         "builds": testing.get("builds", state.get("builds")),
@@ -492,6 +617,7 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
     app_title = re.fullmatch(r"renamed to (.+) " + re.escape(app.get("version") or "") + r" at .+", str(rename))
     app["name"] = app.get("name") or state.get("app_name") or (app_title[1] if app_title else repo.name)
     codex = codex_files(raw_agents, [Path(root).expanduser() for root in codex_roots], cycle_id, end)
+    claude = claude_files(raw_agents, claude_root, cycle_id, end)
     records, events = [], []
     for index, agent in enumerate(raw_agents):
         kind = agent.get("kind") or ""
@@ -510,9 +636,10 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
                 usage = codex_usage(path, agent_start, agent_end, agent)
         elif kind.startswith("claude-"):
             provider = "Claude"
-            path = claude_file(claude_root, agent)
+            path = claude.get(index)
             session_id = agent.get("session_id")
             if path:
+                session_id = session_id or path.stem
                 usage = claude_usage(path, agent_start, agent_end, agent)
 
         usage.sort(key=lambda event: event.at)

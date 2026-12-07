@@ -1,6 +1,6 @@
 import { access, readFile, rename, rm } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { extname, relative, resolve, isAbsolute } from 'node:path'
 
 async function playwright() {
   try {
@@ -13,13 +13,45 @@ async function playwright() {
   }
 }
 
+const imageTypes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' }
+
+async function loadVisual(visual, repo) {
+  if (!repo) return { ...visual, problem: 'not loaded: render without --repo' }
+  const type = imageTypes[extname(visual.path ?? '').toLowerCase()]
+  const path = resolve(repo, visual.path ?? '')
+  const inside = relative(repo, path)
+  if (!type || !visual.path || inside.startsWith('..') || isAbsolute(inside)) return { ...visual, problem: 'not a repository image' }
+  let bytes
+  try {
+    bytes = await readFile(path)
+  } catch {
+    return { ...visual, problem: 'missing' }
+  }
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  if (visual.sha256 && digest !== visual.sha256) return { ...visual, problem: 'changed since collection' }
+  if (!visual.sha256) return { ...visual, problem: 'missing at collection' }
+  return { ...visual, src: `data:${type};base64,${bytes.toString('base64')}` }
+}
+
+async function withVisuals(report, repo) {
+  const items = report.shipped?.items
+  if (!Array.isArray(items)) return report
+  const loaded = await Promise.all(items.map(async item => Array.isArray(item?.visuals)
+    ? { ...item, visuals: await Promise.all(item.visuals.map(visual => loadVisual(visual, repo))) }
+    : item))
+  return { ...report, shipped: { ...report.shipped, items: loaded } }
+}
+
 async function main() {
-  const [input, output] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const repoFlag = args.indexOf('--repo')
+  const repo = repoFlag >= 0 ? resolve(args.splice(repoFlag, 2)[1] ?? '') : null
+  const [input, output] = args
   if (!input || !output || resolve(input) === resolve(output)) {
-    throw new Error('Usage: node render_report.mjs <report.json> <out.pdf>')
+    throw new Error('Usage: node render_report.mjs <report.json> <out.pdf> [--repo <project root>]')
   }
 
-  const report = JSON.parse(await readFile(input, 'utf8'))
+  const report = await withVisuals(JSON.parse(await readFile(input, 'utf8')), repo)
   const chromium = await playwright()
   if (!chromium) {
     console.error('PDF render skipped: install the skill-local Playwright and bundled Chromium. JSON retained.')
