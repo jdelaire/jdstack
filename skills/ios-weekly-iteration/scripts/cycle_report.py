@@ -581,6 +581,8 @@ def shipped_data(state, app, repo):
     manifest = read_manifest(package, repo)
     testing = state.get("testing") or {}
     publishing = state.get("publishing") or {}
+    website = state.get("website") or {}
+    website_fields = ("status", "url", "summary", "revision", "deployment_id", "verified_at", "reason", "evidence")
     items = (state.get("backlog") or {}).get("items")
     return {
         "items": [item_with_visuals(item, repo) for item in items] if isinstance(items, list) else items,
@@ -589,6 +591,7 @@ def shipped_data(state, app, repo):
         "builds": testing.get("builds", state.get("builds")),
         "feedback": testing.get("feedback", testing.get("feedback_items")),
         "review": state.get("review"),
+        "website": {key: website[key] for key in website_fields if website.get(key)} or None,
         "posts": publishing.get("posts"),
     }
 

@@ -86,6 +86,7 @@
       <h3>Accept the backlog <span class="state">phase: backlog</span></h3>
       <ul>
         <li>Inspect the app, recent code, TestFlight feedback, crashes, performance. Build a baseline.</li>
+        <li>Identify the app’s website and deployment triggers. Keep unreleased content off production during pushes.</li>
         <li>Optional roadmap: first unreleased milestone sets the version and items. Verify each item against the code.</li>
         <li>Default mix: 2+ user-facing features and 1+ technical debt item, unless the roadmap sets its own rule.</li>
       </ul>
@@ -129,6 +130,7 @@
       <h3>Prepare the release package <span class="state">phase: preparation</span></h3>
       <ul>
         <li>Metadata and What's New through asc skills, dry run first. Screenshots and locales if changes need them.</li>
+        <li>Privately stage affected site copy, release notes and assets. Check links, locales, mobile and desktop. Record unchanged or absent sites.</li>
         <li>Pick the post set: release Reel, plus feature Reels if the user picks them. No videos yet.</li>
         <li>Copy cited evidence out of the work root, then write the manifest with IDs, commit, evidence, metadata diff and ordered post keys. SHA-256 is the package identity.</li>
       </ul>
@@ -153,11 +155,13 @@
       <h3>Monitor and publish <span class="state">phase: monitoring</span></h3>
       <ul>
         <li>Right after submission: make and verify each selected Reel and caption from the submitted build with the release-video skill, save hashes in <code>publishing.posts</code>, send them to the user. Revisions need no new go.</li>
+        <li>Finish website media during review. Recheck staged changes when the candidate changes.</li>
         <li>Check the exact version every 12 hours through approval to public release.</li>
         <li>Approval alone, including <code>PENDING_DEVELOPER_RELEASE</code>, never permits posting.</li>
       </ul>
       <div class="gate"><b>User gate</b>Manual release projects only: the user decides when to release the approved version.</div>
       <ul>
+        <li>Once the exact version is public, deploy authorized site changes once. Verify the live pages and assets. Save the URL and receipt. Independent posting continues through a website blocker.</li>
         <li>On public release: create each selected Reel once through the project publishing route, scheduled one per day: release Reel on D+0, then feature Reels. Send the preview links. Publication is not tracked.</li>
       </ul>
       <div class="meta">
@@ -171,11 +175,11 @@
       <h3>Cycle report</h3>
       <ul>
         <li>Runs at public release, alongside posting; the cutoff is the release time. Collect what shipped, feature screenshots, debt measurements and agent usage from checkpoint data and local logs.</li>
-        <li>Render an offline PDF and commit both artifacts with release evidence. Keep the JSON if PDF rendering fails. Posting continues either way.</li>
+        <li>Include the website outcome in JSON and PDF. Refresh at closeout if it changes, keeping the release cutoff. Commit both artifacts. Keep the JSON if PDF rendering fails. Posting continues either way.</li>
       </ul>
     </div>
 
-    <div class="end"><b>Complete at public release.</b> Report saved and every selected post created and scheduled. Disable owned schedules, delete the work root and registered temp paths after checking nothing still uses them, report version, submission state, post preview links, report path and totals, and space freed. Stop. The next cycle needs a new invocation.</div>
+    <div class="end"><b>Complete at public release.</b> Report outcome recorded, selected posts scheduled and website verified, unchanged, absent or explicitly deferred by the user. Disable owned schedules, delete the work root and registered temp paths after checking nothing still uses them, report version, submission state, post preview links, report path and totals, and space freed. Stop. The next cycle needs a new invocation.</div>
   </div>
 
   <div class="grid2">
@@ -192,6 +196,7 @@
       <h4>Recovery</h4>
       <ul>
         <li>Uncertain submit: query asc before retrying.</li>
+        <li>Check deployment history and the live website before retrying a deployment.</li>
         <li>Uncertain post: check the route's drafts before creating it again.</li>
         <li>Questions saved <code>pending</code>, then <code>sent</code>. The readiness question retries every 5 min until delivered.</li>
         <li>Rejection keeps the cycle; ask only the blocking question.</li>

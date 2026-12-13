@@ -549,6 +549,7 @@
     evidence(shippedSection, 'TestFlight builds', shipped.builds)
     evidence(shippedSection, 'TestFlight feedback and fixes', shipped.feedback)
     evidence(shippedSection, 'App Store review', shipped.review)
+    if (shipped.website) evidence(shippedSection, 'Website', shipped.website)
     evidence(shippedSection, 'Posts', shipped.posts)
 
     timeline(section('timeline'), phases, start, end)

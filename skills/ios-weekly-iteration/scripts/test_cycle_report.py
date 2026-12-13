@@ -497,6 +497,15 @@ class CycleReportTests(unittest.TestCase):
         self.assertEqual(shipped["evidence"][0]["result"], "10 ms")
         self.assertEqual([row["subject"] for row in shipped["commits"]], ["Shipped feature"])
 
+    def test_website_report_preserves_outcome_without_private_staging_state(self):
+        self.assertIsNone(self.report()["shipped"]["website"])
+        for outcome in (
+            {"status": "blocked", "reason": "Missing access"},
+            {"status": "verified", "url": "https://example.org/", "deployment_id": "d1", "verified_at": END},
+        ):
+            self.state["website"] = {**outcome, "attempt_id": "a1", "staging_path": "/private/work"}
+            self.assertEqual(self.report()["shipped"]["website"], outcome)
+
     def test_item_visuals_hash_repo_files_and_reject_outside_paths(self):
         (self.root / "shot.jpg").write_bytes(b"image")
         metrics = [{"label": "Missing Thai keys", "before": 17, "after": 6}]

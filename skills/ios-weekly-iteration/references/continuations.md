@@ -26,8 +26,9 @@ Keep a JSON checkpoint with these fields. Null means not yet resolved; fill fiel
 | `package` | Manifest path (`manifest`) and SHA-256 identity. The manifest has `source_commit` and an `evidence` list with test and performance results. |
 | `submission_approval` | Exact package identity, user response reference, and time |
 | `review` | Thread rename status, last observed state, observed-at UTC, approval evidence, and exact-version public-release evidence with its verified UTC release time (`released_at`), kept apart from polling times |
+| `website` | `status` is `pending`, `staged`, `deploying`, `blocked`, `verified`, `unchanged`, `not_applicable` or `deferred`. Track `url` (canonical), `summary`, `reason`, source location, route and push triggers, candidate and asset hashes, staging path, checks, authorization, attempt ID, `revision`, `deployment_id`, `verified_at` (UTC) and `evidence` (durable paths). |
 | `publishing` | Thread rename status, intended account and route, authentication status, public-release trigger, user choice for optional feature posts, and a post list. Each entry has a stable key, release/feature kind, selected/skipped state, video/caption paths and hashes, status, attempt identity, provider draft or scheduled-post ID, and preview link |
-| `report` | `status` is `pending`, `done`, `failed` or `skipped`. Set `pending` with fixed UTC `cutoff_at`, copied from `review`'s saved `released_at`, before collection. Record `json_path`, `json_sha256`, `pdf_path` and `pdf_sha256` for available outputs, and the error or skip reason when applicable. Use `skipped` for an explicit user waiver. Renderer dependency skips record `failed` so the user can retry after setup. Pre-change completed cycles have no report field. |
+| `report` | `status` is `pending`, `done`, `failed` or `skipped`. Set `pending` with fixed UTC `cutoff_at`, copied from `review`'s saved `released_at`, before collection. Record the website status captured as `website_status`. Record `json_path`, `json_sha256`, `pdf_path` and `pdf_sha256` for available outputs, and the error or skip reason when applicable. Use `skipped` for an explicit user waiver. Renderer dependency skips record `failed` so the user can retry after setup. Pre-change completed cycles have no report field. |
 | `working_files` | Absolute work root, outside paths registered before use with their writer and `temp` or `keep` kind, superseded-build pruning status, terminal cleanup status, deleted paths with bytes freed, and skipped paths with reason |
 | `schedules` | Owned task IDs, purpose, creation request ID, bound thread, and returned next-run time |
 | `updated_at` | Last saved UTC timestamp |
@@ -63,23 +64,25 @@ Choose the next action from the saved phase:
 | Situation | Next action |
 | --- | --- |
 | Matching active cycle whose checkpoint lacks `working_files` | Create the work root, record it, then continue the saved phase with all new builds there |
+| Active cycle missing `website` | Discover the associated site. Catch up on preparation for the saved phase without replaying completed actions or changing submission approval. |
 | Accepted backlog, no App Store version draft | Create the draft, then develop |
 | Accepted backlog, development unfinished | Develop immediately |
 | CI or TestFlight not ready | Reconcile exact pipeline/build; register an external check if needed |
 | Testing before deadline | Collect new TestFlight feedback and crashes, handle incoming feedback, then yield to the next feedback check or readiness check |
 | Testing due, no completion response | Retain a recovery wakeup, deliver readiness once, then disable after delivery is established |
 | Readiness already asked, no reply | Retain question and wait without duplicate prompts |
-| User finished testing, blockers resolved | Prepare package immediately |
+| User finished testing, blockers resolved | Prepare package and privately stage affected website updates |
 | Instagram connection unavailable before public release | Record deferred sign-in; continue the current phase under its existing gates |
 | Package ready, no matching submission go | Present package and ask go |
 | Matching go saved | Validate and submit, reconciling remote state first |
 | Submission confirmed, selected videos not all verified | Generate or finish the missing videos alongside review checks |
 | Submitted version pending | Register or retain a review continuation every 12 hours |
-| Exact version approved, not publicly released | Finish and verify any missing or stale selected videos and captions; wait for public release under the configured manual or automatic policy |
-| Exact approved version publicly released | Verify release evidence, generate the cycle report with its cutoff at release, finish any unverified selected videos, verify target-account authentication, then complete the Instagram step |
+| Exact version approved, not publicly released | Finish missing or stale videos, captions and staged website changes. Keep production unchanged and wait for public release under the configured manual or automatic policy |
+| Exact approved version publicly released | Verify release evidence, reconcile the website deployment alongside the report with its cutoff at release, finish any unverified selected videos, verify target-account authentication, then complete the Instagram step |
 | Some selected posts created, others not | Preserve created post receipts; create or reconcile only the missing selected posts |
 | Released, any posting or completion row | Reconcile the report first: create it if absent, retry `pending` or `failed` at its saved `cutoff_at`, leave `done` or `skipped` alone |
-| Every remaining selected post created and scheduled, with named user-directed removals recorded | Disable schedules and complete the cycle; never check publication afterwards |
+| Website pending, staged, deploying or blocked after release | Reconcile the site independently of post receipts. Keep the cycle active until verified, confirmed unchanged, absent or explicitly deferred. |
+| All remaining posts scheduled, named removals recorded and website resolved | If a completed report captured an earlier website status, refresh it once at the same cutoff. Disable schedules and complete the cycle. Never check post publication afterwards. |
 | Cycle complete with report `pending` or `failed` | Retry report only at its saved `cutoff_at`. Resume no release or publishing actions. |
 | Cycle complete or cancelled, working-file cleanup unfinished | Retry cleanup only; take no release or publishing action |
 
@@ -113,6 +116,10 @@ If persistent scheduling is absent or unsupported, preserve progress and explain
 
 Before submission, save intended app/version/build/package identity. After an uncertain outcome, query asc for the exact version and submission before attempting again. Continue an existing matching draft or active submission under the appropriate asc skill. A newer or different build needs fresh approval.
 
+Before a production website write, confirm the exact version is publicly available and the target is still current. Save intent, target, expected revision or content hashes and attempt ID before any push or deployment. On resume, compare provider history and live content with that intent. Verify a matching deployment, wait on one in progress, or retry a confirmed failure after fixing its cause. Recheck cache propagation before redeploying. If the result is ambiguous or a newer release supersedes this one, preserve evidence and resolve the discrepancy without overwriting newer work. Never repeat a confirmed deployment or publish from a terminal cycle.
+
+Only `verified`, `unchanged`, `not_applicable` and `deferred` resolve the website step. Recheck an unchanged assessment against the final release. Record user evidence for deferral and preserve any staged work outside the cleanup root before closing. If deferred or blocked, record the reason and next action. Never treat missing access as an absent site.
+
 Before Instagram publishing, verify public App Store availability of this cycle's exact approved version and save the release evidence. An approval without public release retains all selected posts without publishing. Confirm target-account authentication at publication time; missing sign-in earlier does not block generation or App Store submission. For each selected post, save the target account, media and caption identity, attempt ID, and the provider's draft or scheduled-post ID. Prefer provider idempotency support where available. On timeout, inspect that operation and the route's drafts using the project's supported route. Save a matching created post rather than creating it again. Preserve successful entries while reconciling unfinished ones; never restart the entire post set. If absence or success cannot be established reliably, request the user's help resolving the outcome.
 
 On rejections, missing access, or changed product requirements, keep the cycle identity and completed work. Continue independent authorized preparation or diagnosis. Ask only the question blocking dependent work, and require a renewed go if a repaired release materially changes its package.
@@ -130,4 +137,4 @@ Check each path before deleting it:
 
 An active cycle whose checkpoint predates `working_files` gets its work root on resume; a terminal one does not. Register an earlier build folder outside it as `temp` only when this cycle's own records show the cycle created it; leave other folders alone.
 
-Save cleanup progress in the checkpoint, never inside the work root. Run these checks in both passes. Prune superseded candidate builds once the user confirms testing is complete. Run terminal cleanup only after owned schedules are disabled and the cycle is either complete, with every selected post created and scheduled or removed, or explicitly cancelled. Do not uninstall the app or erase simulator data; the simulator belongs to SimLease and the next cycle. A terminal checkpoint allows retrying cleanup without resuming release or publication actions.
+Save cleanup progress in the checkpoint, never inside the work root. Run these checks in both passes. Prune superseded candidate builds once the user confirms testing is complete. Run terminal cleanup only after owned schedules are disabled and the cycle is either complete, with the website resolved and every selected post created and scheduled or removed, or explicitly cancelled. Do not uninstall the app or erase simulator data; the simulator belongs to SimLease and the next cycle. A terminal checkpoint allows retrying cleanup without resuming release or publication actions.
