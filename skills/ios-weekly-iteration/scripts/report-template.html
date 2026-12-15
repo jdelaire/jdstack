@@ -414,15 +414,28 @@
     return `${hours}h ${minutes % 60}m`
   }
 
+  function chartPhases(history, end) {
+    const phases = []
+    let excluded = 0
+    for (const phase of history) {
+      const entered = Date.parse(phase.entered_at)
+      const exited = phase.exited_at ? Date.parse(phase.exited_at) : end.getTime()
+      if (phase.phase === 'monitoring') {
+        if (exited > entered) excluded += exited - entered
+      } else {
+        phases.push({ ...phase, entered: entered - excluded, exited: exited - excluded })
+      }
+    }
+    return { phases, end: end - excluded }
+  }
+
   function timeline(parent, phases, start, end) {
     if (!phases.length) parent.append(element('p', unknown, 'empty'))
     const size = end - start
     const ns = 'http://www.w3.org/2000/svg'
-    for (const phase of phases) {
-      const entered = Date.parse(phase.entered_at)
-      const exited = phase.exited_at ? Date.parse(phase.exited_at) : end.getTime()
+    for (const { phase, entered, exited } of phases) {
       const row = element('div', undefined, 'phase-row')
-      row.append(element('span', phase.phase))
+      row.append(element('span', phase))
       if (size > 0 && Number.isFinite(entered) && Number.isFinite(exited)) {
         const svg = document.createElementNS(ns, 'svg')
         svg.setAttribute('viewBox', '0 0 300 10')
@@ -514,7 +527,7 @@
     parent.append(list)
   }
 
-  window.renderReport = ({ cycle, app, phases, agents, totals, shipped, prices, usage_breakdown: breakdown }) => {
+  window.renderReport = ({ cycle, app, phases: history, agents, totals, shipped, prices, usage_breakdown: breakdown }) => {
     const title = [app.name, app.version].filter(Boolean).join(' ') || unknown
     section('title').textContent = title
     document.title = `${title} cycle report`
@@ -552,9 +565,13 @@
     if (shipped.website) evidence(shippedSection, 'Website', shipped.website)
     evidence(shippedSection, 'Posts', shipped.posts)
 
-    timeline(section('timeline'), phases, start, end)
+    const { phases, end: chartEnd } = chartPhases(history, end)
+    timeline(section('timeline'), phases, start, chartEnd)
     const usage = section('usage')
     const phaseCard = card(usage, 'Tokens by phase')
+    if (phases.length < history.length) {
+      phaseCard.append(element('p', 'Phase charts exclude monitoring. Overall totals include it.', 'detail'))
+    }
     const providers = Object.keys(providerColors).filter(provider =>
       provider !== unknown || phases.some(phase => phase.usage?.by_provider[provider] != null))
     if (phases.length) {

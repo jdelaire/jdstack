@@ -155,6 +155,8 @@ Record any optional posts the user explicitly removes from scope by their post k
 
 ### Cycle report
 
+Exclude monitoring from the PDF phase timeline and tokens by phase chart. Remove its duration from the timeline scale, including waits between resubmissions. Keep the full phase history in JSON and include monitoring in cycle dates, totals, daily usage and model usage.
+
 Generate the report as soon as the exact version is publicly available, before or alongside the Instagram drafts; it does not wait for posts. Save `report.status: pending` and set `report.cutoff_at` to the saved UTC public-release time under the checkpoint lock. Preserve that cutoff on retries. Posts and the website appear with their status when the report runs. Record the collected website status in `report.website_status`. If it changes before closeout, refresh a completed report once using the original cutoff and update its hashes. First check that every user-facing item has `visuals` and every technical-debt item has `metrics` or a reason none exist, filling gaps from saved evidence. Run the collector and offline renderer from the installed skill directory using the resolved checkpoint, project and release evidence paths.
 
 ```sh

@@ -3,7 +3,7 @@ docs/flows/ios-weekly-iteration-light.png 3695f37de2849e31fbae1ed2bfcb39e4961f83
 docs/flows/ios-weekly-iteration.html 26fbe273e46851359dcd70f29a0eb21435f0a555
 scripts/lib/flow-stamp.sh c2bcd3e12dfb2ece09fe0303973f23cff3aea8aa
 scripts/render-flows.sh 513f8b706f9f1783098522d718a64a978fa382a9
-skills/ios-weekly-iteration/SKILL.md ad1380ed8cf22608cbff00a1fbbb1473fecfba24
+skills/ios-weekly-iteration/SKILL.md 20858bf450c7c7abc88c1f3353b8c5f8bfef8567
 skills/ios-weekly-iteration/agents/openai.yaml db29a0580ba0e83b053336f2d1fea359bb24b370
 skills/ios-weekly-iteration/references/continuations.md 2d84a3027370bd983c405efbaa494fe6f21aa010
 skills/ios-weekly-iteration/references/prices.json d0f004449120ab5e5a8b203bc8c5f81e3d159fbf
@@ -11,5 +11,5 @@ skills/ios-weekly-iteration/scripts/cycle_report.py 56cbed7a97756feec8bacf1889ee
 skills/ios-weekly-iteration/scripts/package-lock.json 7343f83633a6b8b262a3d922d0df2b9b7729975b
 skills/ios-weekly-iteration/scripts/package.json e9e782a673241f49e406c982b98834cd06064a66
 skills/ios-weekly-iteration/scripts/render_report.mjs 705b614aaf2de75b354eefaaeb8103135732a0b5
-skills/ios-weekly-iteration/scripts/report-template.html fd00d5140ca631495089ebb60e5c27a2fc395f81
+skills/ios-weekly-iteration/scripts/report-template.html 595b87768bda284611b52ba32b534ce81b8a5705
 skills/ios-weekly-iteration/scripts/test_cycle_report.py c5a5b52ca465b6e73cb77a7f86e43acd01430559
