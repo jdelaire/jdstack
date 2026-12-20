@@ -4,6 +4,7 @@ import json
 import math
 import re
 import subprocess
+import sys
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -737,6 +738,7 @@ def main():
     parser.add_argument("--claude-root", type=Path)
     parser.add_argument("--codex-root", action="append", type=Path)
     parser.add_argument("--prices", default=Path(__file__).resolve().parents[1] / "references" / "prices.json", type=Path)
+    parser.add_argument("--allow-unpriced", action="store_true", help="Keep partial costs after checking provider pricing")
     args = parser.parse_args()
     claude_project = str(args.repo.resolve()).replace("/", "-").replace(".", "-")
     report = collect(
@@ -747,6 +749,11 @@ def main():
         args.prices,
         datetime.now(timezone.utc).isoformat(),
     )
+    missing = report["usage_breakdown"]["unknown_prices"]
+    if missing and not args.allow_unpriced:
+        print(f"Missing prices for {', '.join(missing)}. Verify provider rates, update {args.prices}, "
+              "then retry. Use --allow-unpriced only if rates cannot be verified.", file=sys.stderr)
+        raise SystemExit(3)
     args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

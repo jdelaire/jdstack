@@ -102,6 +102,28 @@ class CycleReportTests(unittest.TestCase):
             },
         }))
 
+    def test_unknown_price_requires_refresh_before_overwriting_report(self):
+        self.add_claude(claude("m", FIRST, 10, model="claude-new"))
+        self.checkpoint.write_text(json.dumps(self.state))
+        out = self.root / "report.json"
+        out.write_text("original")
+        command = [
+            sys.executable, str(Path(__file__).with_name("cycle_report.py")),
+            "--checkpoint", self.checkpoint, "--repo", self.root, "--prices", self.prices,
+            "--claude-root", self.claude_root, "--codex-root", self.codex_active, "--out", out,
+        ]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("claude-new", result.stderr)
+        self.assertEqual(out.read_text(), "original")
+        subprocess.run([*command, "--allow-unpriced"], check=True)
+        self.assertIsNone(json.loads(out.read_text())["totals"]["cost_usd"])
+        prices = json.loads(self.prices.read_text())
+        prices["models"]["claude-new"] = prices["models"]["claude-opus-5-5"]
+        self.prices.write_text(json.dumps(prices))
+        subprocess.run(command, check=True)
+        self.assertGreater(json.loads(out.read_text())["totals"]["cost_usd"], 0)
+
     def write_log(self, path, *rows):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
