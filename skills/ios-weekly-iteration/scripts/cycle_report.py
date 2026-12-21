@@ -597,6 +597,12 @@ def shipped_data(state, app, repo):
     }
 
 
+def skills_data(state):
+    raw = state.get("skills_used")
+    names = sorted({item.strip() for item in raw if isinstance(item, str) and item.strip()}) if isinstance(raw, list) else []
+    return names, state.get("skills_partial") is True or not names
+
+
 def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list[str], prices_path: str, now: str) -> dict:
     state = json.loads(Path(checkpoint_path).read_text(encoding="utf-8"))
     prices = json.loads(Path(prices_path).read_text(encoding="utf-8"))
@@ -706,6 +712,7 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
         token_count(item.tokens) for index, item in enumerate(events) if index not in assigned
     ) if events else None
 
+    skills_used, skills_partial = skills_data(state)
     ended_at = state.get("ended_at")
     if timestamp(ended_at) and timestamp(ended_at) > end:
         ended_at = cutoff
@@ -715,6 +722,8 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
             "ended_at": ended_at, "cutoff_at": cutoff,
         },
         "app": app,
+        "skills_used": skills_used,
+        "skills_partial": skills_partial,
         "phases": phases,
         "agents": [record.row for record in records],
         "totals": {

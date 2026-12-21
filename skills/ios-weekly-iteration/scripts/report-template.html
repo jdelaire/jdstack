@@ -527,7 +527,7 @@
     parent.append(list)
   }
 
-  window.renderReport = ({ cycle, app, phases: history, agents, totals, shipped, prices, usage_breakdown: breakdown }) => {
+  window.renderReport = ({ cycle, app, phases: history, skills_used, skills_partial, agents, totals, shipped, prices, usage_breakdown: breakdown }) => {
     const title = [app.name, app.version].filter(Boolean).join(' ') || unknown
     section('title').textContent = title
     document.title = `${title} cycle report`
@@ -609,6 +609,8 @@
     readingNotes(card(work, 'How to read this'), breakdown, cacheShare, totals.sessions_partial)
 
     const appendix = section('appendix')
+    evidence(appendix, skills_partial && skills_used?.length ? 'Skills used (partial)' : 'Skills used',
+      skills_used?.length ? skills_used : null)
     appendix.append(element('h3', 'Agent cost and usage'))
     table(appendix, [
       ['Model / effort', '25%'], ['Role / purpose', '43%'],

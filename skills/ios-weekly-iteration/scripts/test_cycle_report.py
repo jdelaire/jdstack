@@ -489,6 +489,23 @@ class CycleReportTests(unittest.TestCase):
         self.assertIsNone(unlogged["tokens_without_cache_reads"])
         self.assertIsNone(unlogged["output_tokens"])
 
+    def test_skills_used_are_trimmed_unique_sorted_and_ignore_cutoff(self):
+        self.state["skills_used"] = [" swiftui-specialist", "asc-release-flow", "swiftui-specialist ", "", 3]
+        self.state["report"] = {"cutoff_at": FIRST}
+        report = self.report()
+        self.assertEqual(report["skills_used"], ["asc-release-flow", "swiftui-specialist"])
+        self.assertFalse(report["skills_partial"])
+        self.state["skills_partial"] = True
+        self.assertTrue(self.report()["skills_partial"])
+
+    def test_missing_or_empty_skills_are_partial(self):
+        self.assertEqual(self.report()["skills_used"], [])
+        self.assertTrue(self.report()["skills_partial"])
+        self.state["skills_used"] = ["  "]
+        report = self.report()
+        self.assertEqual(report["skills_used"], [])
+        self.assertTrue(report["skills_partial"])
+
     def test_legacy_checkpoint_renders_unknown_sections(self):
         self.state.pop("phase_history")
         self.state.pop("agents")
