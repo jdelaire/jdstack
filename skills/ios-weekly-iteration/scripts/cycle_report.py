@@ -557,6 +557,48 @@ def commit_range(repo, start, end):
     return [dict(zip(("sha", "date", "subject"), line.split("\t", 2))) for line in result.stdout.splitlines()]
 
 
+def commit_before(repo, moment, end):
+    if not isinstance(moment, str) or not isinstance(end, str):
+        return None
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-list", "-1", f"--before={moment}", end, "--"],
+        capture_output=True, text=True, check=False,
+    )
+    return result.stdout.strip() or None if not result.returncode else None
+
+
+FINISHED = re.compile(r"(done|completed?|released|shipped|implemented|verified|live)\b")
+UNFINISHED = re.compile(r"\b(partial|pending|deferred|withheld|blocked|paused|unverified|unavailable|limits|not)\b")
+
+
+def attention(testing, items):
+    rows = []
+    checks = testing.get("device_checks")
+    if not isinstance(checks, list) or not checks:
+        rows.append({"item": "Release", "issue": "No device checks recorded"})
+        checks = []
+    for check in checks:
+        result = check.get("result") or "pending"
+        if result != "passed":
+            rows.append({"item": check.get("item") or "Release", "issue": f"Device check {result}: {check.get('check')}"})
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        title = item.get("title") or item.get("key")
+        status = str(item.get("status") or "no final status").replace("_", " ")
+        if not FINISHED.match(status.lower()) or UNFINISHED.search(status.lower()):
+            rows.append({"item": title, "issue": f"Status: {status}"})
+        for metric in item.get("metrics") or []:
+            before, after, better = (metric.get(key) for key in ("before", "after", "better"))
+            if not all(isinstance(value, (int, float)) for value in (before, after)) or better not in ("lower", "higher"):
+                continue
+            gain = before - after if better == "lower" else after - before
+            at_floor = better == "lower" and before == after == 0
+            if gain <= 0 and not at_floor:
+                rows.append({"item": title, "issue": f"No improvement: {metric.get('label')}, {before} to {after} {metric.get('unit') or ''}".strip()})
+    return rows
+
+
 def file_sha256(repo, relative):
     if not isinstance(relative, str):
         return None
@@ -577,7 +619,7 @@ def item_with_visuals(item, repo):
     return {**item, "visuals": visuals}
 
 
-def shipped_data(state, app, repo):
+def shipped_data(state, app, repo, started_at):
     package = state.get("package") or {}
     manifest = read_manifest(package, repo)
     testing = state.get("testing") or {}
@@ -585,9 +627,15 @@ def shipped_data(state, app, repo):
     website = state.get("website") or {}
     website_fields = ("status", "url", "summary", "revision", "deployment_id", "verified_at", "reason", "evidence")
     items = (state.get("backlog") or {}).get("items")
+    end = manifest.get("source_commit") or state.get("source_commit")
+    start = (
+        state.get("start_commit") or state.get("baseline_commit")
+        or commit_before(repo, started_at, end) or app.get("version_bump_commit")
+    )
     return {
+        "attention": attention(testing, items),
         "items": [item_with_visuals(item, repo) for item in items] if isinstance(items, list) else items,
-        "commits": commit_range(repo, app.get("version_bump_commit"), manifest.get("source_commit")),
+        "commits": commit_range(repo, start, end),
         "evidence": manifest.get("evidence"),
         "builds": testing.get("builds", state.get("builds")),
         "feedback": testing.get("feedback", testing.get("feedback_items")),
@@ -734,7 +782,8 @@ def collect(checkpoint_path: str, repo: str, claude_root: str, codex_roots: list
             "sessions_partial": any(record.session_id is None for record in records),
         },
         "usage_breakdown": breakdown,
-        "shipped": shipped_data(state, app, repo),
+        "shipped": shipped_data(state, app, repo, start),
+        "outcomes": state.get("outcomes"),
         "prices": prices,
     }
 

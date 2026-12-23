@@ -126,6 +126,8 @@
     <p id="dates" class="dates"></p>
     <dl id="metrics" class="metrics"></dl>
   </header>
+  <section id="attention"><h2>Needs attention</h2></section>
+  <section id="outcomes"><h2>Results from earlier releases</h2></section>
   <section id="shipped"><h2>What shipped</h2></section>
   <section id="timeline"><h2>Phase timeline</h2></section>
   <section id="usage" class="page-start"><h2>Agent usage</h2></section>
@@ -527,7 +529,20 @@
     parent.append(list)
   }
 
-  window.renderReport = ({ cycle, app, phases: history, skills_used, skills_partial, agents, totals, shipped, prices, usage_breakdown: breakdown }) => {
+  function earlierResults(parent, outcomes) {
+    const money = proceeds => Object.entries(proceeds ?? {}).map(([currency, amount]) => `${amount.toFixed(2)} ${currency}`).join(', ') || '0'
+    const pair = (outcome, value) => `${value(outcome.before ?? {})} to ${value(outcome.after ?? {})}`
+    table(parent, [['Release', '25%'], ['First downloads', '15%', 'amount'], ['Purchases', '13%', 'amount'], ['Proceeds', '22%', 'amount'], ['Overlaps']],
+      outcomes?.map(outcome => {
+        const release = element('span', `${outcome.version ?? unknown}, ${outcome.days} days`)
+        if (outcome.partial) release.append(' ', element('span', 'partial', 'badge'))
+        return [release, pair(outcome, side => side.first_downloads ?? unknown), pair(outcome, side => side.purchases ?? unknown),
+          pair(outcome, side => money(side.proceeds)), outcome.overlaps?.length ? outcome.overlaps.join('; ') : 'None recorded']
+      }), 'No earlier release had a closed 14-day or 28-day window')
+    if (outcomes?.length) parent.append(element('p', 'Each cell compares the days before release with the same number after. Overlaps mean the change cannot be credited to one release.', 'detail'))
+  }
+
+  window.renderReport = ({ cycle, app, phases: history, skills_used, skills_partial, agents, totals, shipped, outcomes, prices, usage_breakdown: breakdown }) => {
     const title = [app.name, app.version].filter(Boolean).join(' ') || unknown
     section('title').textContent = title
     document.title = `${title} cycle report`
@@ -552,6 +567,13 @@
     const build = typeof app.build === 'object' ? app.build?.number ?? app.build?.build_number ?? app.build?.id : app.build ?? app.build_number ?? app.build_id
     metric('Release build', build)
     metric('TestFlight builds', Array.isArray(shipped.builds) ? count.format(shipped.builds.length) : unknown)
+
+    if (shipped.attention) {
+      table(section('attention'), [['Item', '31%'], ['Issue']],
+        shipped.attention.map(row => [row.item, row.issue]), 'Nothing flagged')
+    } else section('attention').remove()
+    if (outcomes) earlierResults(section('outcomes'), outcomes)
+    else section('outcomes').remove()
 
     const shippedSection = section('shipped')
     table(shippedSection, [['Item', '31%'], ['Type', '16%'], ['Status', '16%'], ['Evidence']],

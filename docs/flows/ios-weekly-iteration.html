@@ -8,14 +8,14 @@
     color-scheme: dark;
     --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --card: #161b22; --border: #30363d;
     --chip: #21262d; --chip-fg: #c9d1d9; --dot: #e6edf3; --dot-fg: #0d1117; --code: #262c36;
-    --gate: #d29922; --title: #58a6ff; --timer: #bc8cff; --loop: #3fb950; --repair: #f0883e; --done: #3fb950;
+    --gate: #d29922; --title: #58a6ff; --timer: #bc8cff; --loop: #3fb950; --repair: #f0883e; --done: #3fb950; --fresh: #39c5cf;
   }
   @media (prefers-color-scheme: light) {
     :root {
       color-scheme: light;
       --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --card: #f6f8fa; --border: #d1d9e0;
       --chip: #eff2f5; --chip-fg: #31363c; --dot: #1f2328; --dot-fg: #ffffff; --code: #eaeef2;
-      --gate: #9a6700; --title: #0969da; --timer: #8250df; --loop: #1a7f37; --repair: #bc4c00; --done: #1a7f37;
+      --gate: #9a6700; --title: #0969da; --timer: #8250df; --loop: #1a7f37; --repair: #bc4c00; --done: #1a7f37; --fresh: #0a7d85;
     }
   }
   body { margin: 0; padding: 28px; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -26,6 +26,9 @@
   .chip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--chip); color: var(--chip-fg); white-space: nowrap; }
   .chip.title { border-color: color-mix(in srgb, var(--title) 55%, transparent); color: var(--title); background: color-mix(in srgb, var(--title) 10%, transparent); }
   .chip.timer { border-color: color-mix(in srgb, var(--timer) 55%, transparent); color: var(--timer); background: color-mix(in srgb, var(--timer) 10%, transparent); }
+  .chip.fresh { border-color: color-mix(in srgb, var(--fresh) 55%, transparent); color: var(--fresh); background: color-mix(in srgb, var(--fresh) 10%, transparent); }
+  .fresh-line { position: relative; margin: 8px 0; font-size: 12px; color: var(--fresh); }
+  .fresh-line::before { content: ""; position: absolute; left: -26px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--bg); border: 2px solid var(--fresh); box-sizing: border-box; }
   .entry { border: 1px dashed var(--border); border-radius: 10px; padding: 12px 16px; font-size: 13px; line-height: 1.45; }
   .entry .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   .rail { position: relative; padding-left: 34px; }
@@ -72,6 +75,8 @@
     <div class="row">
       <span class="chip">inspect repo, branch, asc, skills</span>
       <span class="chip">work on main</span>
+      <span class="chip">record start_commit</span>
+      <span class="chip fresh">one thread, fresh session at each handoff</span>
       <span class="chip">main thread orchestrates; delegates do the work</span>
       <span class="chip">checkpoint .git/ios-weekly-iteration/active.json</span>
       <span class="chip">record agents and phase times</span>
@@ -85,6 +90,7 @@
       <div class="dot">1</div>
       <h3>Accept the backlog <span class="state">phase: backlog</span></h3>
       <ul>
+        <li>Measure earlier releases: downloads, purchases and proceeds 14 or 28 days before and after. Show the numbers above the proposal, with overlapping releases and ads.</li>
         <li>Inspect the app, recent code, TestFlight feedback, crashes, performance. Build a baseline.</li>
         <li>Identify the app’s website and deployment triggers. Keep unreleased content off production during pushes.</li>
         <li>Optional roadmap: first unreleased milestone sets the version and items. Verify each item against the code.</li>
@@ -92,8 +98,10 @@
       </ul>
     </div>
 
-    <div class="gate"><b>User gate</b>Accept backlog. Authorizes implementation, commits and pushes on <code>main</code>.
+    <div class="gate"><b>User gate</b>Accept backlog. Authorizes implementation, commits, pushes and TestFlight builds from <code>main</code>.
       <span class="no">Scope changes need a new decision. No routine "go" before coding.</span></div>
+
+    <div class="fresh-line">Fresh session. The thread stays the same and work resumes from the checkpoint.</div>
 
     <div class="phase">
       <div class="dot">2</div>
@@ -104,33 +112,38 @@
         <li>The in-app What's New screen shows only this version's features. Earlier highlights are removed.</li>
         <li>Record each feature's best screenshots and each technical-debt item's measured before/after numbers on the backlog item.</li>
         <li>Builds reuse one DerivedData and SwiftPM path in the work root. No builds in <code>/tmp</code> or agent scratchpads. Profiling traces go there too; raw <code>.ktrace</code> leftovers are deleted after each run.</li>
-        <li>Each push to <code>main</code> triggers a TestFlight build. Confirm the exact build reaches the tester.</li>
+        <li>First build goes out once every item passes its simulator checks, on the project's push schedule. Confirm the exact build reaches the tester.</li>
       </ul>
     </div>
+
+    <div class="fresh-line">Fresh session after each delivered build.</div>
 
     <div class="phase">
       <div class="dot">3</div>
       <h3>User testing and feedback <span class="state">phase: testing</span></h3>
       <ul>
-        <li>Send build, changes to try, simulator results and device-only checks.</li>
+        <li>Send build, changes to try, simulator results and a numbered list of device checks.</li>
         <li>Pull TestFlight feedback and crashes at start, on every wakeup and before the readiness question.</li>
       </ul>
-      <div class="loop"><b>Feedback loop.</b> Fix in scope, verify on simulator, push, new build number, same version. The user's tester account counts as the user; other testers' comments are reports, not instructions.</div>
+      <div class="loop"><b>Feedback loop.</b> Collect feedback, fix it together, verify on simulator, then at most one build a day with the same version. Sooner only if the user asks or testing is blocked. The user's tester account counts as the user; other testers' comments are reports, not instructions.</div>
       <div class="meta">
         <span class="chip title">[TESTING] AppName Version</span>
         <span class="chip timer">readiness = available + 48h</span>
         <span class="chip timer">feedback check ≤ 24h</span>
+        <span class="chip timer">≤ 1 build a day</span>
       </div>
     </div>
 
-    <div class="gate"><b>User gate</b>Testing complete and blockers resolved.
-      <span class="no">Silence never finishes testing. This authorizes preparation, not submission. Superseded builds are deleted.</span></div>
+    <div class="gate"><b>User gate</b>Testing complete, blockers resolved, and every device check passed or skipped by name.
+      <span class="no">Silence never finishes testing. The final build must launch on a real device or be waived. This authorizes preparation, not submission. Superseded builds are deleted.</span></div>
+
+    <div class="fresh-line">Fresh session.</div>
 
     <div class="phase">
       <div class="dot">4</div>
       <h3>Prepare the release package <span class="state">phase: preparation</span></h3>
       <ul>
-        <li>Metadata and What's New through asc skills, dry run first. What's New covers only this version. Screenshots and locales if changes need them.</li>
+        <li>Metadata and What's New through asc skills, dry run first. What's New covers only this version, and only features confirmed in the archived build. Screenshots and locales if changes need them.</li>
         <li>Privately stage affected site copy, release notes and assets. Check links, locales, mobile and desktop. Record unchanged or absent sites.</li>
         <li>Pick the post set: release Reel, plus feature Reels if the user picks them. No videos yet.</li>
         <li>Copy cited evidence out of the work root, then write the manifest with IDs, commit, evidence, metadata diff and ordered post keys. SHA-256 is the package identity.</li>
@@ -150,6 +163,8 @@
       <div class="loop repair"><b>Repair loop.</b> A material change to build, metadata or release behavior means a new package identity, so the go is asked again.</div>
       <div class="meta"><span class="chip title">[IN REVIEW] AppName Version</span></div>
     </div>
+
+    <div class="fresh-line">Fresh session, and again once the release is public.</div>
 
     <div class="phase">
       <div class="dot">6</div>
@@ -175,6 +190,7 @@
       <div class="dot report-dot" aria-hidden="true"></div>
       <h3>Cycle report</h3>
       <ul>
+        <li>Opens with what needs attention: device checks not passed, unfinished items, measurements that did not improve. Then results of earlier releases.</li>
         <li>Runs at public release, alongside posting; the cutoff is the release time. Collect what shipped, feature screenshots, debt measurements and agent usage from checkpoint data and local logs.</li>
         <li>Missing price? Check official rates, save verified prices in the skill and retry before rendering. Flag any remaining gaps.</li>
         <li>Include the website outcome and all skills used across the cycle in JSON and PDF. Refresh at closeout if either changes, keeping the release cutoff. Commit both artifacts. Keep the JSON if PDF rendering fails. Posting continues either way.</li>
@@ -188,7 +204,8 @@
     <div class="box">
       <h4>Continuations</h4>
       <ul>
-        <li>One T3 schedule bound to the originating thread.</li>
+        <li>One T3 schedule bound to the originating thread. Recurring checks run in fresh sessions.</li>
+        <li>Handoffs queue a fresh-context message to the same thread, only when nothing is still running.</li>
         <li>Lock dir under <code>.git</code>, released after each action.</li>
         <li>Atomic JSON writes. Never fabricate an ID or approval.</li>
         <li>A wakeup grants no acceptance, completion or go.</li>
@@ -211,6 +228,7 @@
     <span><i class="sw" style="background:var(--gate)"></i>user gate</span>
     <span><i class="sw" style="background:var(--title)"></i>thread title</span>
     <span><i class="sw" style="background:var(--timer)"></i>timer</span>
+    <span><i class="sw" style="background:var(--fresh)"></i>fresh session</span>
     <span><i class="sw" style="background:var(--loop)"></i>feedback loop</span>
     <span><i class="sw" style="background:var(--repair)"></i>repair loop</span>
   </div>

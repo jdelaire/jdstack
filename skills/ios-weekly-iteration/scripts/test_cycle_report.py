@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -535,6 +536,45 @@ class CycleReportTests(unittest.TestCase):
         self.assertEqual(shipped["items"][0]["status"], "shipped")
         self.assertEqual(shipped["evidence"][0]["result"], "10 ms")
         self.assertEqual([row["subject"] for row in shipped["commits"]], ["Shipped feature"])
+
+    def test_commit_range_covers_work_before_a_late_version_bump(self):
+        def git(*arguments, at=None):
+            return subprocess.check_output(["git", "-C", str(self.root), *arguments], text=True,
+                                           env={**os.environ, "GIT_COMMITTER_DATE": at or START}).strip()
+
+        git("init", "-q")
+        for title, at in (("Previous release", EARLY), ("Feature", FIRST), ("Version bump", SECOND), ("Fix", END)):
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "--allow-empty", "-qm", title, at=at)
+        self.state["app"]["version_bump_commit"] = git("rev-parse", "HEAD~1")
+        self.state["source_commit"] = git("rev-parse", "HEAD")
+        subjects = lambda: [row["subject"] for row in self.report()["shipped"]["commits"]]
+        self.assertEqual(subjects(), ["Fix", "Version bump", "Feature"])
+        self.state["start_commit"] = git("rev-parse", "HEAD~2")
+        self.assertEqual(subjects(), ["Fix", "Version bump"])
+
+    def test_attention_lists_unfinished_items_untested_checks_and_flat_metrics(self):
+        self.assertEqual([row["issue"] for row in self.report()["shipped"]["attention"]], ["No device checks recorded"])
+        self.state["testing"] = {"device_checks": [
+            {"item": "Widget", "check": "Midnight rollover", "result": "passed"},
+            {"item": "Paywall", "check": "Real purchase", "result": "waived"},
+        ]}
+        metric = {"label": "Load", "unit": "ms", "better": "lower"}
+        self.state["backlog"] = {"items": [
+            {"title": "Search", "status": "shipped in build 9"},
+            {"title": "Siri", "status": "verified_with_limits"},
+            {"title": "Cache", "status": "done", "metrics": [
+                {**metric, "before": 540, "after": 545}, {**metric, "before": 9, "after": 4},
+                {**metric, "before": 0, "after": 0},
+            ]},
+            {"title": "Import", "status": "simulator_passed"},
+        ]}
+        self.assertEqual([(row["item"], row["issue"]) for row in self.report()["shipped"]["attention"]], [
+            ("Paywall", "Device check waived: Real purchase"),
+            ("Siri", "Status: verified with limits"),
+            ("Cache", "No improvement: Load, 540 to 545 ms"),
+            ("Import", "Status: simulator passed"),
+        ])
 
     def test_website_report_preserves_outcome_without_private_staging_state(self):
         self.assertIsNone(self.report()["shipped"]["website"])

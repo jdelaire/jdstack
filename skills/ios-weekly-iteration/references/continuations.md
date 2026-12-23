@@ -17,13 +17,16 @@ Keep a JSON checkpoint with these fields. Null means not yet resolved; fill fiel
 | `started_by` | Explicit user request reference, timestamp, invocation evidence, and the `<AppName> <Version>` thread rename status |
 | `phase` | `backlog`, `development`, `testing`, `preparation`, `submission`, `monitoring`, `complete`, or `cancelled` |
 | `phase_history` | Ordered entries with `phase`, `entered_at`, and `exited_at` in UTC. The current phase's exit is null until transition. |
+| `start_commit` | `HEAD` when the cycle started, before its first commit. The report counts commits from here. |
+| `handoff` | Compact state for the next main session. See [Session handoff](#session-handoff). |
+| `outcomes` | Results of earlier releases from `release_outcomes.py`, each with `overlaps` filled in. An empty list means none had a closed window; null means they were not measured. |
 | `skills_used`, `skills_partial` | Unique skill names used across the whole cycle, including delegates and work after release. Mark incomplete coverage with `skills_partial: true`. |
 | `agents` | Every main session, delegate and subagent. See [Agent identifiers](#agent-identifiers). |
 | `wait` | Kind, reason, next check in UTC, and pending question evidence; null while working |
 | `backlog` | Artifact path, revision identity, roadmap path, blob hash and milestone heading when a roadmap applies, gate waivers, and acceptance response reference. `backlog.items` contains each accepted item's `key`, `title`, `type`, final `status` and `evidence`. User-facing items add `visuals`: up to three `{path, caption}` entries with repository-relative JPEG or PNG paths. Technical-debt items add `metrics`: `{label, before, after, unit, better, source}` entries, where `better` is `lower` or `higher`. |
 | `source_commit` | Source revision used to produce the current candidate |
 | `app` | App name (`name`), App ID, platform, version string, version ID, build ID/number, submission ID, and `version_bump_commit` |
-| `testing` | Thread rename status, simulator verification (device, candidate source, per-check results, screenshot paths, device-only checks), available-at UTC, readiness-at UTC, ready-question state/reference, tested build, `builds` with all verified TestFlight builds for this cycle, user completion response, last TestFlight feedback check UTC, and feedback items with source (thread message or TestFlight submission ID), build, status, and fixing build |
+| `testing` | Thread rename status, simulator verification (device, candidate source, per-check results, screenshot paths, device-only checks), available-at UTC, readiness-at UTC, ready-question state/reference, tested build, `builds` with all verified TestFlight builds for this cycle, `held_commits` awaiting the next build with its planned time, `device_checks` as `{item, check, build, result, evidence, at}` entries where `result` is `pending`, `passed`, `failed` or `waived`, user completion response, last TestFlight feedback check UTC, and feedback items with source (thread message or TestFlight submission ID), build, status, and fixing build |
 | `package` | Manifest path (`manifest`) and SHA-256 identity. The manifest has `source_commit` and an `evidence` list with test and performance results. |
 | `submission_approval` | Exact package identity, user response reference, and time |
 | `review` | Thread rename status, last observed state, observed-at UTC, approval evidence, and exact-version public-release evidence with its verified UTC release time (`released_at`), kept apart from polling times |
@@ -54,6 +57,22 @@ Each `agents` entry has `kind`, `model`, `effort`, `role`, `purpose`, `started_a
 | `claude-subagent` | Parent `session_id` and subagent `agent_id` or transcript filename |
 | `codex` | `codex_session_id` when known. Otherwise include a distinctive `session_match` substring from the delegated prompt. Always include the standalone `Cycle: <cycle_id>` line. |
 
+Record each fresh main session as its own entry with its own `session_id` or `codex_session_id`. Usage from an unrecorded session is missing from the report.
+
+## Session handoff
+
+A handoff replaces the main session while the thread stays the same. Do it at the points listed in the skill's [fresh sessions](../SKILL.md#fresh-sessions) section.
+
+Hand off only when nothing depends on the current session: no running delegate, background command or schedule run, no held lock, no external action with an unknown result, and no question whose delivery is unconfirmed. Finish or reconcile those first.
+
+1. Save `handoff` in the checkpoint: `at` in UTC, the phase, the next action, the current build and source commit, open feedback, unanswered questions with their exact wording, and every standing user instruction and decision still in force, even when another field also stores it. Name the few checkpoint fields and files the next action needs. Keep it under about 1,500 words and replace the previous one.
+2. Close this session's `agents` entry with its `ended_at`.
+3. In T3 Code, call `t3_thread_send` on this thread's own ID with `freshContext: true`, `mode: "queue"`, a stable `clientRequestId` for this handoff, and the continuation prompt below. Then end the turn. Do not use a schedule for this: a scheduled fresh session is a side conversation, and the user's next message would return to the old one.
+
+The new session adds its own `agents` entry, reads `handoff`, then reads only the checkpoint fields it needs. Checkpoints can reach hundreds of kilobytes, so extract fields with a script instead of printing the file. Read thread messages sent after `handoff.at` with `t3_thread_read` before acting, since the user may have replied in between.
+
+If the send fails, reopen the `agents` entry and continue in the current session. A handoff grants no approval and changes no gate. Only the main session hands off. When a scheduled check reaches a handoff point, such as delivering a build, it saves its results and the main session hands off on its next turn.
+
 ## Resume decision
 
 Read the checkpoint and originating user context before doing work. Verify the requested cycle, project, thread, explicit-start evidence, branch, candidate source/build, and outstanding user gate. Missing, mismatched, cancelled, or completed state is an exit, never a new start. A matching terminal cycle may retry its recorded owned-schedule and working-file cleanup. A matching completed cycle may also retry a report whose recorded status is `pending` or `failed`, using its original `cutoff_at`. Leave pre-change completed cycles without a `report` field alone. Disable a stale continuation only after verifying its ownership.
@@ -66,13 +85,19 @@ Choose the next action from the saved phase:
 | --- | --- |
 | Matching active cycle whose checkpoint lacks `working_files` | Create the work root, record it, then continue the saved phase with all new builds there |
 | Active cycle missing `website` | Discover the associated site. Catch up on preparation for the saved phase without replaying completed actions or changing submission approval. |
+| Active cycle missing `start_commit`, `handoff` or `outcomes` | Leave `start_commit` empty unless `baseline_commit` or the history proves it. Start handing off at the next listed point. Skip `outcomes` once the backlog is accepted. |
+| Active cycle in development or testing, missing `device_checks` | Build the list from device-only checks already recorded under any name, such as `device_only` or `device_only_checks` in `testing` or its simulator results. Keep results the user already gave. If none are recorded, derive them from the accepted items. Always add the launch check for the exact build to be submitted. |
+| Active cycle past testing, missing `device_checks` | Continue. Never reopen testing for this. |
 | Accepted backlog, no App Store version draft | Create the draft, then develop |
 | Accepted backlog, development unfinished | Develop immediately |
+| Fixes held for the next build | Deliver them at the planned time in one build |
 | CI or TestFlight not ready | Reconcile exact pipeline/build; register an external check if needed |
 | Testing before deadline | Collect new TestFlight feedback and crashes, handle incoming feedback, then yield to the next feedback check or readiness check |
+| Testing due, fixes held | Ask after their scheduled build is available |
 | Testing due, no completion response | Retain a recovery wakeup, deliver readiness once, then disable after delivery is established |
 | Readiness already asked, no reply | Retain question and wait without duplicate prompts |
-| User finished testing, blockers resolved | Prepare package and privately stage affected website updates |
+| User finished testing, device checks unanswered | List them once and ask whether they passed or should be skipped |
+| User finished testing, blockers resolved, every device check passed or waived | Prepare package and privately stage affected website updates |
 | Instagram connection unavailable before public release | Record deferred sign-in; continue the current phase under its existing gates |
 | Package ready, no matching submission go | Present package and ask go |
 | Matching go saved | Validate and submit, reconciling remote state first |
@@ -93,16 +118,17 @@ Save an impending question before asking with status `pending`; after the tool o
 
 Discover the live `schedule_task`, `list_scheduled_tasks`, and `update_scheduled_task` schemas. Read capabilities and use the supported T3 transport. Stay in the originating thread; do not create top-level conversations for continuations.
 
-Create a schedule only after a user-started checkpoint exists. Bind to the current originating thread with `bindToCurrentThread: true`. Pass a structured object, never JSON text. Use a stable creation `clientRequestId` for that cycle and wait occurrence; preserve it across retries.
+Create a schedule only after a user-started checkpoint exists. Bind to the current originating thread with `bindToCurrentThread: true`. Set `freshSession: true` on recurring feedback and review checks, so a check that finds nothing does not reload the whole conversation. Such a check runs beside the main conversation: it starts from the checkpoint, saves everything it learns there, and records its own `agents` entry. The user's reply reaches the main session, which must reload `updated_at` and the changed fields before acting on it. Pass a structured object, never JSON text. Use a stable creation `clientRequestId` for that cycle and wait occurrence; preserve it across retries.
 
 For testing, compute `readiness_at = available_at + 48 hours`. Check once a day: use a positive interval in milliseconds equal to the smaller of 24 hours and the remaining time until readiness, or a daily fixed-time schedule at the readiness time of day. On each wakeup before readiness, collect TestFlight feedback, save the check time, and keep the next run no later than readiness. When due, first update the same owned schedule to `{"type":"interval","everyMs":300000}` and verify it remains enabled. This five-minute recovery interval stays active while question delivery is pending. If already due without an owned task, establish this recovery wakeup before sending. Then reconcile thread evidence, deliver the readiness question only if absent, save delivery evidence, and disable the owned wakeup. A crash after sending but before saving is recovered by finding the delivered question; a crash before sending retains an automatic retry. Do not silently move the testing deadline when a replacement build appears. When the user extends testing, record the new check and a new wait occurrence.
 
-For review and automatic-release availability checks, use `{"type":"interval","everyMs":43200000}` for a 12-hour cadence. Apply a user-requested cadence change to the existing owned schedule and checkpoint; do not create a duplicate. A manual-release decision remains a user gate; do not silently release the app. For CI or build processing, use the project's existing watcher when available; otherwise schedule a suitable bounded check using the same ownership rules. One active owned continuation is sufficient for the current wait.
+For review and automatic-release availability checks, use `{"type":"interval","everyMs":43200000}` for a 12-hour cadence. Apply a user-requested cadence change to the existing owned schedule and checkpoint; do not create a duplicate. A manual-release decision remains a user gate; do not silently release the app. For CI or build processing, use the project's existing watcher when available; otherwise schedule a suitable bounded check using the same ownership rules. One active owned continuation is sufficient for the current wait; let the daily feedback check also deliver held fixes when their times match. Update an existing schedule in place to change its session mode or time.
 
 Give the task a title containing cycle ID and purpose, and use this continuation prompt with resolved values:
 
 ```text
-Continue $ios-weekly-iteration cycle <cycle_id>, previously started explicitly by the user, in project <absolute_project_root> and originating thread <thread_id>. Read checkpoint <absolute_state_path> and references/continuations.md. Resume only that matching active cycle; missing or terminal state must not start a cycle, and a matching terminal cycle may retry recorded schedule and working-file cleanup. A matching completed cycle may also retry its report only if report.status is pending or failed, with accounting frozen at report.cutoff_at. Reconcile phase, user responses, candidate identity, outstanding external actions, and owned schedules before taking the next authorized action. This wakeup grants no backlog acceptance, testing completion, or submission approval.
+Cycle: <cycle_id>
+Continue $ios-weekly-iteration cycle <cycle_id>, previously started explicitly by the user, in project <absolute_project_root> and originating thread <thread_id>. Read `handoff` and only the fields you need from checkpoint <absolute_state_path>, then references/continuations.md. Record this session in `agents`. Read thread messages newer than handoff.at. Resume only that matching active cycle; missing or terminal state must not start a cycle, and a matching terminal cycle may retry recorded schedule and working-file cleanup. A matching completed cycle may also retry its report only if report.status is pending or failed, with accounting frozen at report.cutoff_at. Reconcile phase, user responses, candidate identity, outstanding external actions, and owned schedules before taking the next authorized action. This wakeup grants no backlog acceptance, testing completion, or submission approval.
 ```
 
 Save and inspect returned `scheduledTaskId`, `boundThreadId`, `enabled`, and `nextRunAt`. Confirm the binding and next run, then report the next check to the user. Schedule registration is part of the user-started workflow, not automatic activation of an unstarted skill.
