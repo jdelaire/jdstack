@@ -374,7 +374,7 @@ class CycleReportTests(unittest.TestCase):
     def test_cost_split_by_phase(self):
         self.add_claude(claude("one", FIRST, 4), claude("two", SECOND, 10))
         report = self.report()
-        per_message_input = 2 * 4 + 11 * 8 + 7 * 5 + 23 * 0.4
+        per_message_input = 2 * 4 + 11 * 8 + 7 * 5 + 23 * 0.2
         for phase, output in zip(report["phases"], (4, 10)):
             self.assertAlmostEqual(phase["cost_usd"], (per_message_input + output * 20) / 1_000_000)
         self.assertFalse(report["totals"]["cost_partial"])

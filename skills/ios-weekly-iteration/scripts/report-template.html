@@ -660,10 +660,10 @@
       ['Output', '10%', 'amount'], ['Source'],
     ], rates.map(([model, rate]) => [
       model, rate.input, rate.cache_write, rate.cache_write_extended,
-      model.startsWith('claude-') ? Number((rate.input * .1).toPrecision(10)) : rate.cache_read, rate.output, source(rate.source),
+      rate.cache_read, rate.output, source(rate.source),
     ]))
     if (rates.length) {
-      const note = element('p', 'Estimates use standard short-context rates. Claude reads use 0.1× base input. Write rates are 5 min and 1 h for Claude, 30 min and 12 h for OpenAI. Codex reports one write bucket, estimated at 30 min.', 'detail')
+      const note = element('p', 'Estimates use standard short-context rates. Write rates are 5 min and 1 h for Claude, 30 min and 12 h for OpenAI. Codex reports one write bucket, estimated at 30 min.', 'detail')
       note.id = 'price-note'
       appendix.append(note)
     }

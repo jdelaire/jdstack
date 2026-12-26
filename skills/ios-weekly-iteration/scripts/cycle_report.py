@@ -404,17 +404,15 @@ def estimated_cost(event, models):
         return None
     tokens = event.tokens
     written = tokens["cache_write"]
-    cache_read_rate = rates["cache_read"]
     if event.model.startswith("claude-"):
         if written != tokens["cache_write_5m"] + tokens["cache_write_1h"]:
             return None
         write_cost = rates["input"] * (1.25 * tokens["cache_write_5m"] + 2 * tokens["cache_write_1h"])
-        cache_read_rate = 0.1 * rates["input"]
     else:
         write_cost = written * rates["cache_write"]
     return math.fsum((
         tokens["input"] * rates["input"], write_cost,
-        tokens["cache_read"] * cache_read_rate, tokens["output"] * rates["output"],
+        tokens["cache_read"] * rates["cache_read"], tokens["output"] * rates["output"],
     )) / 1_000_000
 
 

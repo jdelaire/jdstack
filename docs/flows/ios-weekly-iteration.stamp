@@ -7,11 +7,11 @@ skills/ios-weekly-iteration/SKILL.md 3a3e9714fc70bc06c38b117d923a950e4fbdbd0f
 skills/ios-weekly-iteration/agents/openai.yaml db29a0580ba0e83b053336f2d1fea359bb24b370
 skills/ios-weekly-iteration/references/continuations.md e2ad9c37f6008b55544db0a7e40748e95cb24839
 skills/ios-weekly-iteration/references/prices.json 987f2b444f3813114cce401e3c26f47aa67cd387
-skills/ios-weekly-iteration/scripts/cycle_report.py 214f8cf3bd9138c29a95d0175b2aac6526cbdb66
+skills/ios-weekly-iteration/scripts/cycle_report.py 0acaa00209dc55547b8e2cde865aa81bc7fd5ed0
 skills/ios-weekly-iteration/scripts/package-lock.json 7343f83633a6b8b262a3d922d0df2b9b7729975b
 skills/ios-weekly-iteration/scripts/package.json e9e782a673241f49e406c982b98834cd06064a66
 skills/ios-weekly-iteration/scripts/release_outcomes.py 4faa8f4d2128da068746a5c65a08f93d556ea9ac
 skills/ios-weekly-iteration/scripts/render_report.mjs 705b614aaf2de75b354eefaaeb8103135732a0b5
-skills/ios-weekly-iteration/scripts/report-template.html 86e675a629ee12d1a92859e935bd0ca9d74c9a24
-skills/ios-weekly-iteration/scripts/test_cycle_report.py 48909c88467ffc86679c2e88da82428ec774b33b
+skills/ios-weekly-iteration/scripts/report-template.html 59f7bc7fe37d2015d5c1ae7a2793498175e97518
+skills/ios-weekly-iteration/scripts/test_cycle_report.py 2078dfec811f815ecafd689efe07ce6327fd5f55
 skills/ios-weekly-iteration/scripts/test_release_outcomes.py 8525eac4db61322fb888d0e913066d69dc410e34
