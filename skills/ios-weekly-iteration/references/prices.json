@@ -1,6 +1,14 @@
 {
-  "as_of": "2026-12-20",
+  "as_of": "2026-12-26",
   "models": {
+    "claude-opus-5-6": {
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "input": 4,
+      "cache_write": 5,
+      "cache_write_extended": 8,
+      "cache_read": 0.2,
+      "output": 20
+    },
     "claude-opus-5-5": {
       "source": "https://platform.claude.com/docs/en/about-claude/pricing",
       "input": 4,

@@ -6,7 +6,7 @@ scripts/render-flows.sh 513f8b706f9f1783098522d718a64a978fa382a9
 skills/ios-weekly-iteration/SKILL.md 3a3e9714fc70bc06c38b117d923a950e4fbdbd0f
 skills/ios-weekly-iteration/agents/openai.yaml db29a0580ba0e83b053336f2d1fea359bb24b370
 skills/ios-weekly-iteration/references/continuations.md e2ad9c37f6008b55544db0a7e40748e95cb24839
-skills/ios-weekly-iteration/references/prices.json 7e96f966bfa6f50eb06a229d0b3b808b786f083e
+skills/ios-weekly-iteration/references/prices.json 987f2b444f3813114cce401e3c26f47aa67cd387
 skills/ios-weekly-iteration/scripts/cycle_report.py 214f8cf3bd9138c29a95d0175b2aac6526cbdb66
 skills/ios-weekly-iteration/scripts/package-lock.json 7343f83633a6b8b262a3d922d0df2b9b7729975b
 skills/ios-weekly-iteration/scripts/package.json e9e782a673241f49e406c982b98834cd06064a66
